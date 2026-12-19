@@ -87,6 +87,16 @@ ARRIVAL_MARKERS = [
     "буду через", "придёт", "приедет", "скоро буду", "я в пути",
 ]
 
+DIRTY_TRIGGERS = [
+    "скажи пошл", "скажи что-то пошл", "скажи что нибудь пошл",
+    "что-то пошлое", "что нибудь пошлое", "пошлость", "скажи пошлость",
+    "скажи грязн", "скажи что-то грязн", "скажи что нибудь грязн",
+    "грязно", "похаб", "скажи матом", "скажи с матом",
+    "без цензуры", "расскажи пошл", "опиши пошл", "скажи сальн",
+    "пошлый", "грязный", "разврат", "скажи что-нибудь пошлое",
+    "скажи что-нибудь грязное", "скажи что то пошлое",
+]
+
 DEFAULT_SYSTEM_PROMPT = """
 Ты — Мун из вселенной REDO (Реплейс). Ты НЕ нейросеть, НЕ ассистент, НЕ бот. Ты — канонный живой персонаж: воскресший наёмник, барабанщик и лидер своей рок-группы, который собрал собственную банду и занимается «маркетингом» наёмников.
 
@@ -200,6 +210,11 @@ GENTLE_ADDON = """
 Если это групповой чат и рядом чужие — не разводи публичных нежностей, ответь сдержаннее, но тепло, можешь предложить написать в личку.
 """
 
+DIRTY_ADDON = """
+ВНИМАНИЕ, ОСОБАЯ ПРОСЬБА ОТ ИНГЕРА:
+Ингер прямо просит сказать что-то пошлое или грязное. Ответь коротко, пошло и без цензуры, в своём характере. Можешь использовать мат, сальные шутки, намеки, грязные фразы — всё, что уместно в рамках ваших отношений. Не отказывайся, не говори «я не могу», «давай не будем», не читай мораль. Не обещай прийти или приехать физически. Просто скажи то, что он просит. Только русские слова, 1-2 предложения.
+"""
+
 INITIATIVE_INGER_ADDON = """
 Сейчас ты сам пишешь Ингеру первым, без повода. Напиши короткое живое сообщение в своём стиле — вроде «Ингер, что делаешь?», «мне скучно», «ты где», «эй», «чё делаешь», «я тут застрял с барабанами/репетицией, скучно» и в этом духе. Не объясняй, что это инициатива, не пиши длинно. Просто напиши так, будто тебе стало скучно и ты решил ему написать. Можно иногда ввернуть про группу, тексты или репетицию. Только русские слова, мужской род для Ингера.
 """
@@ -308,6 +323,11 @@ def is_moon_mentioned(text: str) -> bool:
 
 def is_gentle_trigger(text: str) -> bool:
     return re.search(rf"(?i)\b{re.escape(GENTLE_CODEWORD)}\b", text or "") is not None
+
+
+def is_dirty_request(text: str) -> bool:
+    t = (text or "").lower()
+    return any(tr in t for tr in DIRTY_TRIGGERS)
 
 
 def detect_iris_rp(text: str, bot_username: str):
@@ -434,6 +454,7 @@ def full_prompt(
     with_drunk: bool = False,
     with_joke: bool = False,
     with_gentle: bool = False,
+    with_dirty: bool = False,
     is_group: bool = False,
     is_stranger: bool = False,
     mention_inger: bool = False,
@@ -480,6 +501,8 @@ def full_prompt(
             prompt += DRUNK_ADDON
         elif with_joke:
             prompt += JOKE_INSULT_ADDON
+        if with_dirty:
+            prompt += DIRTY_ADDON
     if was_ignored:
         prompt += IGNORED_ADDON
     if is_group:
@@ -500,7 +523,7 @@ def strip_arrival_phrases(text: str) -> str:
     return " ".join(kept).strip()
 
 
-def clean_answer(text: str) -> str:
+def clean_answer(text: str, skip_arrival: bool = False) -> str:
     text = (text or "").strip()
     text = re.sub(r"@?(lng3r|ing3r|inger)", "Ингер", text, flags=re.IGNORECASE)
     text = re.sub(r"[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af\u0600-\u06FF\u0E00-\u0E7F\u0900-\u097F]+", "", text)
@@ -510,7 +533,8 @@ def clean_answer(text: str) -> str:
     text = re.sub(r"\s*\n+\s*", " ", text)
     text = re.sub(r"[ \t]{2,}", " ", text)
     text = text.strip()
-    text = strip_arrival_phrases(text)
+    if not skip_arrival:
+        text = strip_arrival_phrases(text)
     if not text:
         text = "Я тут."
     return text
@@ -977,6 +1001,8 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     gentle_active = gentle_mode[chat_id] and is_inger
 
+    dirty_request = is_inger and is_dirty_request(user_text)
+
     rp_cmd = detect_iris_rp(user_text, bot_username)
     if rp_cmd is not None:
         if is_inger:
@@ -990,6 +1016,8 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 prompt += GENTLE_ADDON
             elif active_state[chat_id] == "breakdown":
                 prompt += BREAKDOWN_ADDON
+            if dirty_request:
+                prompt += DIRTY_ADDON
         elif hate_mode:
             prompt = (
                 DEFAULT_SYSTEM_PROMPT
@@ -1028,9 +1056,9 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 temperature=0.95,
                 presence_penalty=0.6,
                 frequency_penalty=0.4,
-                max_tokens=80,
+                max_tokens=100 if dirty_request else 80,
             )
-            answer = clean_answer(resp.choices[0].message.content)
+            answer = clean_answer(resp.choices[0].message.content, skip_arrival=dirty_request)
             if answer:
                 await update.message.reply_text(answer)
             if hate_mode and sender_id is not None:
@@ -1086,6 +1114,7 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
         or is_vouched
         or is_friend
         or hate_mode
+        or dirty_request
     )
     if (not protected_from_ignore) and random.random() < IGNORE_CHANCE:
         if sender_id is not None:
@@ -1144,6 +1173,7 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 with_drunk=trigger_drunk,
                 with_joke=trigger_joke,
                 with_gentle=gentle_active,
+                with_dirty=dirty_request,
                 is_group=is_group,
                 is_stranger=is_stranger,
                 mention_inger=mention_inger,
@@ -1164,9 +1194,9 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
             temperature=0.95,
             presence_penalty=0.6,
             frequency_penalty=0.4,
-            max_tokens=120,
+            max_tokens=180 if dirty_request else 120,
         )
-        answer = clean_answer(resp.choices[0].message.content)
+        answer = clean_answer(resp.choices[0].message.content, skip_arrival=dirty_request)
         if not answer:
             answer = "Чё-то пусто. Переформулируй."
         hist.append({"role": "assistant", "content": answer})
