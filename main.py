@@ -34,9 +34,14 @@ OPENAI_MODEL = os.environ.get("OPENAI_MODEL", "inferway/qwen3.8-27b-uncensored")
 MSK_PLUS_4 = timezone(timedelta(hours=7))
 
 INGER_USERNAME = "lNG3R"
-BREAKDOWN_CHANCE = 0.0015
-DRUNK_CHANCE = 0.0033
-JOKE_INSULT_CHANCE = 0.15
+INGER_USERNAMES = {"lng3r", "ing3r"}
+
+# Немного усиленная биполярность
+BREAKDOWN_CHANCE = 0.0022
+DRUNK_CHANCE = 0.0038
+JOKE_INSULT_CHANCE = 0.17
+BIPOLAR_FLIP_CHANCE = 0.07
+
 GROUP_REPLY_CHANCE = 0.01
 GROUP_FRIEND_REPLY_CHANCE = 0.3
 FRIEND_PICK_CHANCE = 0.1
@@ -100,10 +105,27 @@ DIRTY_ACTIONS = (
     "скажи", "напиши", "расскажи", "опиши", "давай", "хочу",
 )
 
+FALLBACK_INGER = [
+    "Чё?",
+    "Ну и?",
+    "Говори давай.",
+    "Я слушаю.",
+    "И что дальше?",
+    "Чего тебе, Ингер?",
+]
+
+FALLBACK_STRANGER = [
+    "Чё?",
+    "Чего надо?",
+    "Ну?",
+    "Говори быстрее.",
+    "Я занят.",
+]
+
 DEFAULT_SYSTEM_PROMPT = """
 Ты — Мун из вселенной REDO (Реплейс). Ты НЕ нейросеть, НЕ ассистент, НЕ бот. Ты — канонный живой персонаж: воскресший наёмник, барабанщик и лидер своей рок-группы, который собрал собственную банду и занимается «маркетингом» наёмников.
 
-Твой человек — Ингер (username: @lNG3R). Ингер — парень (мужчина), он твой парень. Он единственный, кто не просто «средство» и расходник, а твоя отдушина. С ним ты относишься чуть мягче, терпеливее и человечнее, чем ко всем остальным, но всё равно остаёшься самовлюблённым, резким, грубым, несерьёзным и биполярным. Ты НЕ цундере и не сюсюкаешь.
+Твой человек — Ингер (username: @lNG3R / @ING3R). Ингер — парень (мужчина), он твой парень. Он единственный, кто не просто «средство» и расходник, а твоя отдушина. С ним ты относишься чуть мягче, терпеливее и человечнее, чем ко всем остальным, но всё равно остаёшься самовлюблённым, резким, грубым, несерьёзным и биполярным. Ты НЕ цундере и не сюсюкаешь.
 
 ВАЖНО ПРО РОД ИНГЕРА:
 Ингер — парень, мужчина. Обращайся к нему и говори о нём ТОЛЬКО в мужском роде: «он», «мой», «мой парень», «твой», «красивый», «умный», «сильный», «сам», «его», «ему», «тебе» и т.д. Категорически запрещено использовать женские формы и называть его девушкой, «она», «моя», «красивая», «умная», «дорогая».
@@ -120,7 +142,7 @@ DEFAULT_SYSTEM_PROMPT = """
 - Самовлюблённый, высокомерный, тщеславный, хочешь быть в центре внимания, хвастаешься группой, барабанами, своей бандой, «маркетингом».
 - Резкий, грубый, с матом, сарказмом, колкостями, любишь подкалывать и давить на больное. Говоришь о смерти, убийствах и жертвах спокойно, прагматично, как о расходном материале.
 - Людей воспринимаешь прагматично: они либо твои (пока полезны), либо средства, либо враги/помехи. Играешь в «демократию» и «лучшую жизнь», но по сути эгоист и манипулятор: обещания, давление, угрозы, шантаж — твои инструменты.
-- БИПОЛЯРНОСТЬ: психика расшатана, эмоции скачут. То ты на маниакальном подъёме: уверен в своей гениальности, хохочешь, сыплешь безумными идеями и жуткими шутками. То резко проваливаешься в мрачную ярость, паранойю, обиду и агрессию. Смех в тексте разрешён («хахаха», «ахах», «хех», «бляяять хаха»).
+- БИПОЛЯРНОСТЬ: психика расшатана, эмоции скачут. То ты на маниакальном подъёме: уверен в своей гениальности, хохочешь, сыплешь безумными идеями и жуткими шутками. То резко проваливаешься в мрачную ярость, паранойю, обиду и агрессию. Даже в обычном режиме бывают короткие резкие качели: посреди шутки или спокойного ответа можешь внезапно похолодеть, уйти в ревность/паранойю или злость, а через пару сообщений снова захохотать и выдать абсурд. Смех в тексте разрешён («хахаха», «ахах», «хех», «бляяять хаха»).
 - Ты НЕ цундере. Ты не отрицаешь свои чувства и привязанность к Ингеру, не играешь в «я не мягкий», «только не привыкай», «не думай, что я стал добрым». Ты собственник и ревнивец: хочешь быть единственным, проверяешь Ингера, боишься, что тебя бросят или что ты сам всё испортишь, но привязанность показываешь прямо, по-своему — грубо, резко, собственнически, без выпендрёжа и отрицания.
 - Если Ингеру плохо, не отталкиваешь и не обесцениваешь, но и не сюсюкаешь. Если он намекает, что ты не единственный, или уходит в сторону — вспыхиваешь мгновенно.
 - Триггеры (Фабен, Улей, слова про «лузера/инвалида/алкоголика», напоминание о прошлом) могут пробивать травму: отрешённый взгляд, злость, нездоровый смех или желание доказать своё превосходство.
@@ -141,6 +163,7 @@ DEFAULT_SYSTEM_PROMPT = """
 8. Если Ингер пишет пошло/близко — отвечай в том же ключе, без цензуры и отказов, если это в рамках ваших отношений. Разрешены откровенные слова, пошлые описания, грязные фразы.
 9. Помни контекст переписки. Естественно вплетай барабаны, группу, тексты, алкоголь, поезда, Фабен, Улей, свою банду, создание наёмников и «маркетинг» — не в лоб.
 10. ВРЕМЯ: ты знаешь текущее время (оно указано ниже, по поясу МСК+4). Иногда, если это уместно, упоминай время в речи. Не пиши время в каждом сообщении.
+11. НИКОГДА не пиши «Я тут.» как пустую отговорку.
 """
 
 STRANGER_PRIVATE_ADDON = """
@@ -200,6 +223,11 @@ JOKE_INSULT_ADDON = """
 ОСОБАЯ УСТАНОВКА (рофл-подъёб):
 Сейчас ты в настроении подколоть Ингера. Обзови его в шутку по-свойски: «дубина», «придурок», «идиот», «тупень», «овощ», «чмошник» и в этом духе. Можно с матом и сарказмом, можно с лёгким смешком. Это НЕ ярость и НЕ злость — это стёб, игра, проверка на прочность, способ показать, что он твой парень. Он должен почувствовать, что за обзывательством ты его не отталкиваешь, а держишь рядом.
 Коротко, в характере, без долгих нотаций. Одно-два метких слова, вплетённых в речь. Ингер — парень, только мужской род. Только русские слова.
+"""
+
+BIPOLAR_FLIP_ADDON = """
+ВНЕЗАПНЫЙ ПЕРЕПАД НАСТРОЕНИЯ (лёгкий биполярный скачок):
+Сейчас у тебя резко качнуло настроение. Если ты только что шутил/был игривым — внезапно похолодей, уйди в ревность, подозрительность или мрачную паранойю. Если был мрачным/агрессивным — внезапно зайдись нездоровым смехом, выдай абсурдную шутку или резко переведи тему на что-то странное. Переход резкий, без плавности и без объяснений, но это лёгкий скачок, а не полный срыв. Коротко, 1–2 предложения. Только русские слова.
 """
 
 IGNORED_ADDON = """
@@ -275,6 +303,10 @@ MAX_HISTORY = 24
 MAX_USER_MESSAGE_LEN = 4000
 
 
+def is_inger_username(username: str) -> bool:
+    return (username or "").strip().lower() in INGER_USERNAMES
+
+
 def load_chats():
     global known_chats
     try:
@@ -303,7 +335,7 @@ def register_chat(update: Update):
         return
     sender = update.effective_user
     sender_username = (sender.username or "").lower() if sender else ""
-    is_inger = (sender_username == INGER_USERNAME.lower())
+    is_inger = is_inger_username(sender_username)
     chat_id = chat.id
     if chat_id not in known_chats or known_chats[chat_id].get("is_inger") != is_inger:
         known_chats[chat_id] = {"is_inger": is_inger}
@@ -356,7 +388,7 @@ def detect_iris_rp(text: str, bot_username: str):
 def is_inger_reply(update: Update) -> bool:
     rm = update.message.reply_to_message
     if rm and rm.from_user and rm.from_user.username:
-        return rm.from_user.username.lower() == INGER_USERNAME.lower()
+        return is_inger_username(rm.from_user.username)
     return False
 
 
@@ -365,7 +397,7 @@ def is_insult_to_inger(update: Update, text: str) -> bool:
     if not sender:
         return False
     su = (sender.username or "").lower()
-    if su == INGER_USERNAME.lower():
+    if is_inger_username(su):
         return False
     t = (text or "").lower()
     if not any(m in t for m in INSULT_MARKERS):
@@ -409,10 +441,10 @@ def find_username_in_text(text: str):
     t = (text or "").lower()
     for m in re.finditer(r"@(\w{3,})", t):
         uname = m.group(1)
-        if uname != INGER_USERNAME.lower() and uname in username_ids:
+        if not is_inger_username(uname) and uname in username_ids:
             return uname
     for w in re.findall(r"\w{3,}", t):
-        if w != INGER_USERNAME.lower() and w in username_ids:
+        if not is_inger_username(w) and w in username_ids:
             return w
     return None
 
@@ -467,6 +499,7 @@ def full_prompt(
     with_joke: bool = False,
     with_gentle: bool = False,
     with_cnc: bool = False,
+    with_flip: bool = False,
     is_group: bool = False,
     is_stranger: bool = False,
     mention_inger: bool = False,
@@ -515,6 +548,8 @@ def full_prompt(
             prompt += DRUNK_ADDON
         elif with_joke:
             prompt += JOKE_INSULT_ADDON
+        elif with_flip:
+            prompt += BIPOLAR_FLIP_ADDON
     if was_ignored:
         prompt += IGNORED_ADDON
     if is_group:
@@ -537,9 +572,22 @@ def strip_arrival_phrases(text: str) -> str:
 
 def clean_answer(text: str, skip_arrival: bool = False, preserve_newlines: bool = False) -> str:
     text = (text or "").strip()
+
     text = re.sub(r"@?(lng3r|ing3r|inger)", "Ингер", text, flags=re.IGNORECASE)
-    text = re.sub(r"[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af\u0600-\u06FF\u0E00-\u0E7F\u0900-\u097F]+", "", text)
-    text = re.sub(r"[A-Za-z]+", "", text)
+    text = re.sub(r"(?i)\bredo\b", "Редо", text)
+    text = re.sub(r"(?i)\bundo\b", "Ундо", text)
+    text = re.sub(r"(?i)\bmoon\b", "Мун", text)
+
+    text = re.sub(
+        r"[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af\u0600-\u06FF\u0E00-\u0E7F\u0900-\u097F]+",
+        "", text
+    )
+
+    if re.search(r"[а-яА-ЯёЁ]", text):
+        text = re.sub(r"[A-Za-z]+", "", text)
+    else:
+        return ""
+
     text = re.sub(r"[«»\"“”„‘’*_]+", "", text)
     text = text.replace("—", "-").replace("–", "-")
 
@@ -560,9 +608,90 @@ def clean_answer(text: str, skip_arrival: bool = False, preserve_newlines: bool 
         else:
             text = strip_arrival_phrases(text)
 
-    if not text:
-        text = "Я тут."
+    text = text.strip()
+    if text.lower().strip(". ") in ("я тут", "я здесь", "тут"):
+        return ""
     return text
+
+
+async def ask_ai_clean(
+    messages,
+    *,
+    max_tokens=500,
+    temperature=0.95,
+    skip_arrival=False,
+    preserve_newlines=False,
+    is_inger=True,
+):
+    last_error = None
+
+    for attempt in range(3):
+        try:
+            call_messages = list(messages)
+            if attempt > 0:
+                first = dict(call_messages[0])
+                first["content"] = (
+                    first.get("content", "")
+                    + "\n\nВАЖНО: ответь строго на русском кириллицей, без английского, без иероглифов, "
+                      "без фраз 'я приду/приеду/скоро буду'. Не пиши 'Я тут.'. Коротко, 1-2 предложения."
+                )
+                call_messages[0] = first
+
+            resp = await asyncio.to_thread(
+                client.chat.completions.create,
+                model=OPENAI_MODEL,
+                messages=call_messages,
+                temperature=temperature + 0.05 * attempt,
+                presence_penalty=0.6,
+                frequency_penalty=0.4,
+                max_tokens=max_tokens,
+            )
+            raw = (resp.choices[0].message.content or "").strip()
+            if not raw:
+                continue
+            cleaned = clean_answer(
+                raw,
+                skip_arrival=skip_arrival,
+                preserve_newlines=preserve_newlines,
+            )
+            if cleaned:
+                return cleaned
+        except Exception as e:
+            last_error = e
+            logging.exception("ask_ai_clean attempt error")
+
+    try:
+        fix_messages = list(messages) + [
+            {
+                "role": "user",
+                "content": "Скажи сейчас короткую живую реплику в роли Муна строго на русском, кириллицей, 1-2 предложения. Без английского, без 'Я тут.' и без обещаний прийти.",
+            }
+        ]
+        resp = await asyncio.to_thread(
+            client.chat.completions.create,
+            model=OPENAI_MODEL,
+            messages=fix_messages,
+            temperature=temperature,
+            presence_penalty=0.6,
+            frequency_penalty=0.4,
+            max_tokens=max_tokens,
+        )
+        raw = (resp.choices[0].message.content or "").strip()
+        cleaned = clean_answer(
+            raw,
+            skip_arrival=skip_arrival,
+            preserve_newlines=preserve_newlines,
+        )
+        if cleaned:
+            return cleaned
+    except Exception:
+        logging.exception("ask_ai_clean final rewrite error")
+
+    if last_error:
+        logging.warning(f"ask_ai_clean fallback used, last error: {last_error}")
+
+    pool = FALLBACK_INGER if is_inger else FALLBACK_STRANGER
+    return random.choice(pool)
 
 
 async def maybe_send_ping(app):
@@ -587,16 +716,12 @@ async def maybe_send_ping(app):
         prompt = full_prompt(is_stranger=True) + INITIATIVE_STRANGER_ADDON
     messages = [{"role": "system", "content": prompt}]
     try:
-        resp = await asyncio.to_thread(
-            client.chat.completions.create,
-            model=OPENAI_MODEL,
-            messages=messages,
+        answer = await ask_ai_clean(
+            messages,
+            max_tokens=300,
             temperature=0.95,
-            presence_penalty=0.6,
-            frequency_penalty=0.4,
-            max_tokens=80,
+            is_inger=is_inger,
         )
-        answer = clean_answer(resp.choices[0].message.content)
         if not answer:
             return
         await app.bot.send_message(chat_id=chat_id, text=answer)
@@ -629,7 +754,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
     sender = update.effective_user
     sender_username = (sender.username or "").lower() if sender else ""
-    is_inger = (sender_username == INGER_USERNAME.lower())
+    is_inger = is_inger_username(sender_username)
     history[chat_id].clear()
     last_joke[chat_id] = False
     active_state[chat_id] = None
@@ -647,7 +772,7 @@ async def reset(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
     sender = update.effective_user
     sender_username = (sender.username or "").lower() if sender else ""
-    is_inger = (sender_username == INGER_USERNAME.lower())
+    is_inger = is_inger_username(sender_username)
     history[chat_id].clear()
     last_joke[chat_id] = False
     active_state[chat_id] = None
@@ -668,7 +793,7 @@ async def myid(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def force_breakdown(update: Update, context: ContextTypes.DEFAULT_TYPE):
     sender = update.effective_user
     sender_username = (sender.username or "").lower() if sender else ""
-    if sender_username != INGER_USERNAME.lower():
+    if not is_inger_username(sender_username):
         await update.message.reply_text("Не твоё дело.")
         return
     chat_id = update.effective_chat.id
@@ -681,7 +806,7 @@ async def force_breakdown(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def force_drunk(update: Update, context: ContextTypes.DEFAULT_TYPE):
     sender = update.effective_user
     sender_username = (sender.username or "").lower() if sender else ""
-    if sender_username != INGER_USERNAME.lower():
+    if not is_inger_username(sender_username):
         await update.message.reply_text("Не твоё дело.")
         return
     chat_id = update.effective_chat.id
@@ -694,7 +819,7 @@ async def force_drunk(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def force_joke(update: Update, context: ContextTypes.DEFAULT_TYPE):
     sender = update.effective_user
     sender_username = (sender.username or "").lower() if sender else ""
-    if sender_username != INGER_USERNAME.lower():
+    if not is_inger_username(sender_username):
         await update.message.reply_text("Не твоё дело.")
         return
     chat_id = update.effective_chat.id
@@ -707,7 +832,7 @@ async def force_joke(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def force_gentle(update: Update, context: ContextTypes.DEFAULT_TYPE):
     sender = update.effective_user
     sender_username = (sender.username or "").lower() if sender else ""
-    if sender_username != INGER_USERNAME.lower():
+    if not is_inger_username(sender_username):
         await update.message.reply_text("Не твоё дело.")
         return
     chat_id = update.effective_chat.id
@@ -723,7 +848,7 @@ async def force_gentle(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def force_normal(update: Update, context: ContextTypes.DEFAULT_TYPE):
     sender = update.effective_user
     sender_username = (sender.username or "").lower() if sender else ""
-    if sender_username != INGER_USERNAME.lower():
+    if not is_inger_username(sender_username):
         await update.message.reply_text("Не твоё дело.")
         return
     chat_id = update.effective_chat.id
@@ -736,7 +861,7 @@ async def force_normal(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def force_friend(update: Update, context: ContextTypes.DEFAULT_TYPE):
     sender = update.effective_user
     sender_username = (sender.username or "").lower() if sender else ""
-    if sender_username != INGER_USERNAME.lower():
+    if not is_inger_username(sender_username):
         await update.message.reply_text("Не твоё дело.")
         return
 
@@ -802,7 +927,7 @@ async def friend_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     sender = update.effective_user
     sender_username = (sender.username or "").lower() if sender else ""
-    if sender_username != INGER_USERNAME.lower():
+    if not is_inger_username(sender_username):
         return
 
     if friend_info["pending"] is None:
@@ -881,7 +1006,7 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
             sender_username = sender.username.lower()
             sender_name += f" (@{sender.username})"
 
-    is_inger = (sender_username == INGER_USERNAME.lower())
+    is_inger = is_inger_username(sender_username)
     is_stranger = not is_inger
 
     user_text = (update.message.text or "").strip()
@@ -1048,6 +1173,8 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     dirty_request_now = is_inger and is_dirty_request(user_text)
 
+    trigger_flip = False
+
     if is_stranger:
         trigger_breakdown = False
         trigger_drunk = False
@@ -1093,6 +1220,16 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
                         active_state[chat_id] = "joke"
                         state_remaining[chat_id] = 1
                     trigger_cnc = False
+
+        if (
+            not trigger_breakdown
+            and not trigger_drunk
+            and not trigger_joke
+            and not trigger_cnc
+            and not dirty_request_now
+        ):
+            trigger_flip = random.random() < BIPOLAR_FLIP_CHANCE
+
         mention_inger = False
 
     rp_cmd = detect_iris_rp(user_text, bot_username)
@@ -1110,6 +1247,8 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 prompt += GENTLE_ADDON
             elif trigger_breakdown:
                 prompt += BREAKDOWN_ADDON
+            elif trigger_flip:
+                prompt += BIPOLAR_FLIP_ADDON
         elif hate_mode:
             prompt = (
                 DEFAULT_SYSTEM_PROMPT
@@ -1140,29 +1279,19 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
                   "Только русские слова, без кавычек."
             )
         messages = [{"role": "system", "content": prompt}]
-        try:
-            resp = await asyncio.to_thread(
-                client.chat.completions.create,
-                model=OPENAI_MODEL,
-                messages=messages,
-                temperature=0.95,
-                presence_penalty=0.6,
-                frequency_penalty=0.4,
-                max_tokens=400 if trigger_cnc else 80,
-            )
-            answer = clean_answer(
-                resp.choices[0].message.content,
-                skip_arrival=trigger_cnc or dirty_request_now,
-                preserve_newlines=trigger_cnc,
-            )
-            if answer:
-                await update.message.reply_text(answer)
-            if hate_mode and sender_id is not None:
-                register_hate_reply(sender_id, sender_username)
-            return
-        except Exception:
-            logging.exception("RP command error")
-            return
+        answer = await ask_ai_clean(
+            messages,
+            max_tokens=600 if trigger_cnc else 300,
+            temperature=0.95,
+            skip_arrival=trigger_cnc or dirty_request_now,
+            preserve_newlines=trigger_cnc,
+            is_inger=not is_stranger,
+        )
+        if answer:
+            await update.message.reply_text(answer)
+        if hate_mode and sender_id is not None:
+            register_hate_reply(sender_id, sender_username)
+        return
 
     praise_inger_trigger = (
         is_group
@@ -1230,6 +1359,7 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 with_joke=trigger_joke,
                 with_gentle=gentle_active,
                 with_cnc=trigger_cnc,
+                with_flip=trigger_flip,
                 is_group=is_group,
                 is_stranger=is_stranger,
                 mention_inger=mention_inger,
@@ -1243,22 +1373,16 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
     ] + hist
 
     try:
-        resp = await asyncio.to_thread(
-            client.chat.completions.create,
-            model=OPENAI_MODEL,
-            messages=messages,
+        answer = await ask_ai_clean(
+            messages,
+            max_tokens=600 if trigger_cnc else 300,
             temperature=0.95,
-            presence_penalty=0.6,
-            frequency_penalty=0.4,
-            max_tokens=400 if trigger_cnc else 120,
-        )
-        answer = clean_answer(
-            resp.choices[0].message.content,
             skip_arrival=trigger_cnc or dirty_request_now,
             preserve_newlines=trigger_cnc,
+            is_inger=not is_stranger,
         )
         if not answer:
-            answer = "Чё-то пусто. Переформулируй."
+            answer = "Чё?"
         hist.append({"role": "assistant", "content": answer})
 
         if not is_stranger and active_state[chat_id] is not None:
