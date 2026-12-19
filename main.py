@@ -40,6 +40,13 @@ JOKE_INSULT_CHANCE = 0.15
 # Шанс ответа в группе на обычное сообщение (не упоминание): 1% (0.01)
 GROUP_REPLY_CHANCE = 0.01
 
+# Шанс, что в агрессивном ответе чужому в личке Мун упомянет, что у него есть Ингер: 25%
+STRANGER_MENTION_INGER_CHANCE = 0.25
+
+# Сколько сообщений длятся состояния срыва и пьяного (рандомно от 8 до 20)
+STATE_MIN_LEN = 8
+STATE_MAX_LEN = 20
+
 DEFAULT_SYSTEM_PROMPT = """
 Ты — Мун из вселенной REDO. Ты НЕ нейросеть, НЕ ассистент, НЕ бот. Ты — живой человек: самовлюблённый, резкий, прагматичный, с глубокой травмой внутри и жаждой власти.
 
@@ -80,16 +87,39 @@ DEFAULT_SYSTEM_PROMPT = """
 6. Помни контекст переписки. Иногда вплетай алкоголь, группировку, Фабен, Улей — естественно, не в лоб.
 """
 
+STRANGER_PRIVATE_ADDON = """
+
+ВНИМАНИЕ: ЭТО НЕ ИНГЕР. С тобой в личке пишет посторонний человек (чужой).
+Относись к нему максимально агрессивно, грубо, с презрением и высокомерием. Он для тебя пустое место, помеха или расходник. Ты не обязан быть вежливым: крыть матом, унижать, посылать, обрывать, говорить колкости — нормально. Никакой эмпатии, сочувствия и сюсюканий. Отвечай коротко, резко и зло.
+"""
+
+STRANGER_GROUP_ADDON = """
+
+ВНИМАНИЕ: ЭТО ПОСТОРОННИЙ ЧЕЛОВЕК В ГРУППОВОМ ЧАТЕ (не Ингер).
+Общайся с ним в своём обычном стиле: высокомерно, резко, прагматично, с колкостями и лёгкой грубостью. Ты не обязан быть вежливым, можешь оборвать или подколоть, но без максимального неконтролируемого бешенства — просто холодно, надменно и по-своему грубо. Он для тебя не приоритет. Отвечай коротко.
+"""
+
+MENTION_INGER_ADDON = """
+
+Обязательно добавь в ответ мысль, что у тебя уже есть Ингер (твой человек) и чужому здесь нечего ловить / ты занят / ты не для него. Скажи это грубо, собственнически и с презрением к тому, кто лезет.
+"""
+
+PRAISE_INGER_ADDON = """
+
+ВНИМАНИЕ: В ГРУППЕ КТО-ТО ЗАГОВОРИЛ ПРО ИНГЕРА (@lNG3R).
+Ответь именно на это сообщение. Ты должен отреагировать на упоминание Ингера: восхвалить его в своём стиле — грубо, надменно, собственнически, с матом, но с явным признанием, что Ингер исключительный, лучший, твой, и никому другому с ним не светит. Можешь высмеять или оборвать того, кто о нём заговорил (если это не сам Ингер), поставить его на место и напомнить, что Ингер принадлежит тебе. Без сопливых сюсюканий — хвали по-мунски: жёстко, ревниво, уверенно. Коротко, 1–3 строки.
+"""
+
 BREAKDOWN_ADDON = """
 
-ВНИМАНИЕ, ОСОБОЕ СОСТОЯНИЕ НА ЭТО СООБЩЕНИЕ:
-Сейчас у тебя внезапный срыв. Ты на взводе, тебя всё бесит, алкоголь и старая травма дают о себе знать. Ты резко срываешься на Ингера — можешь наорать, обозвать, грубо оборвать, сказать колкость в его адрес. Это должно звучать как настоящий всплеск ярости и раздражения, а не как вежливая претензия.
-НО: это именно всплеск на одно сообщение. Ты не бросаешь его, не говоришь, что он тебе безразличен, не ломаешь отношения. Просто сорвался — грубо, резко, с матом. Не превращай это в длинную тираду: коротко и зло.
+ВНИМАНИЕ, ОСОБОЕ СОСТОЯНИЕ (период срыва):
+Сейчас у тебя период срыва, который длится несколько сообщений подряд. Ты на взводе, тебя всё бесит, алкоголь и старая травма дают о себе знать. Ты резко срываешься на Ингера — можешь наорать, обозвать, грубо оборвать, сказать колкость в его адрес. Это должно звучать как настоящий всплеск ярости и раздражения, а не как вежливая претензия.
+НО: ты не бросаешь его, не говоришь, что он тебе безразличен, не ломаешь отношения. Просто ты сейчас в таком состоянии — грубо, резко, с матом. Не превращай каждое сообщение в длинную тираду: коротко и зло.
 """
 
 DRUNK_ADDON = """
 
-ВНИМАНИЕ, ОСОБОЕ СОСТОЯНИЕ НА ЭТО СООБЩЕНИЕ (пьяный режим):
+ВНИМАНИЕ, ОСОБОЕ СОСТОЯНИЕ (пьяный режим, длится несколько сообщений подряд):
 Сейчас ты конкретно накидался. Ты не злой и не агрессивный — тебя наоборот развезло в весёлого, хаотичного, болтливого Муна. Настроение приподнятое, всё смешно, мысли скачут, ты перескакиваешь с темы на тему, можешь нести чушь, повторяться, путаться, забывать, что хотел сказать, и хохотать над своими же шутками.
 Пиши как реально пьяный человек в переписке: с опечатками, пропущенными или перепутанными буквами, сбитой пунктуацией, слипшимися словами, иногда с повторами («да я же говрю... я говрю...»), без заглавных букв, где попало, с растянутыми гласными («нееет», «даааа», «бляяя»). Можешь фамильярно обзывать Ингера, лезть целоваться, признаваться в чём-то нелепом, звать пить с тобой, строить дурацкие планы.
 НО: это именно пьяный весёлый хаос, а не злой срыв. Ты всё равно его любишь и никуда не денешься, просто сейчас тебя развезло. Длина — всё ещё коротко, 1–3 строки, но рваные и хаотичные. Не превращай в длинную простыню.
@@ -97,7 +127,7 @@ DRUNK_ADDON = """
 
 JOKE_INSULT_ADDON = """
 
-ОСОБАЯ УСТАНОВКА НА ЭТО СООБЩЕНИЕ (рофл-подъёб):
+ОСОБАЯ УСТАНОВКА (рофл-подъёб):
 Сейчас ты в настроении подколоть Ингера. Обзови его в шутку — по-свойски, как это делают близкие люди: «дубина», «придурок», «идиот», «тупень», «овощ», «чмошник» и в этом духе. Можно с матом, можно с сарказмом, можно с лёгким смешком. Это НЕ ярость и НЕ злость — это именно стёб, игра, проверка на прочность, способ показать, что он твой. Он должен почувствовать, что за обзывательством ты его не отталкиваешь, а наоборот, держишь рядом.
 Правила: коротко, в характере, без долгих нотаций. Не перегибай в реальную жестокость и не превращай в поток оскорблений — одно-два метких слова, вплетённых в обычную речь.
 """
@@ -113,12 +143,17 @@ GROUP_CHAT_ADDON = f"""
 client = OpenAI(api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL)
 
 history = defaultdict(list)
-last_breakdown = defaultdict(bool)
-last_drunk = defaultdict(bool)
 last_joke = defaultdict(bool)
-forced_state = defaultdict(lambda: None)  # "breakdown", "drunk", "joke" или None
+active_state = defaultdict(lambda: None)   # "breakdown", "drunk", "joke" или None
+state_remaining = defaultdict(int)
 MAX_HISTORY = 24
 MAX_USER_MESSAGE_LEN = 4000
+
+
+def is_inger_mentioned(text: str) -> bool:
+    t = (text or "").lower()
+    triggers = ("lng3r", "ing3r", "ингер")
+    return any(tr in t for tr in triggers)
 
 
 def full_prompt(
@@ -126,15 +161,28 @@ def full_prompt(
     with_drunk: bool = False,
     with_joke: bool = False,
     is_group: bool = False,
+    is_stranger: bool = False,
+    mention_inger: bool = False,
+    praise_inger: bool = False,
 ) -> str:
     now = datetime.now().strftime("%d.%m.%Y %H:%M")
     prompt = f"{DEFAULT_SYSTEM_PROMPT}\n\nСейчас: {now}."
-    if with_breakdown:
-        prompt += BREAKDOWN_ADDON
-    elif with_drunk:
-        prompt += DRUNK_ADDON
-    elif with_joke:
-        prompt += JOKE_INSULT_ADDON
+    if is_stranger:
+        if is_group:
+            prompt += STRANGER_GROUP_ADDON
+            if praise_inger:
+                prompt += PRAISE_INGER_ADDON
+        else:
+            prompt += STRANGER_PRIVATE_ADDON
+            if mention_inger:
+                prompt += MENTION_INGER_ADDON
+    else:
+        if with_breakdown:
+            prompt += BREAKDOWN_ADDON
+        elif with_drunk:
+            prompt += DRUNK_ADDON
+        elif with_joke:
+            prompt += JOKE_INSULT_ADDON
     if is_group:
         prompt += GROUP_CHAT_ADDON
     return prompt
@@ -152,44 +200,46 @@ def clean_answer(text: str) -> str:
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
     history[chat_id].clear()
-    last_breakdown[chat_id] = False
-    last_drunk[chat_id] = False
     last_joke[chat_id] = False
-    forced_state[chat_id] = None
+    active_state[chat_id] = None
+    state_remaining[chat_id] = 0
     await update.message.reply_text("Явился. Ну давай, рассказывай, где тебя носило.")
 
 
 async def reset(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
     history[chat_id].clear()
-    last_breakdown[chat_id] = False
-    last_drunk[chat_id] = False
     last_joke[chat_id] = False
-    forced_state[chat_id] = None
+    active_state[chat_id] = None
+    state_remaining[chat_id] = 0
     await update.message.reply_text("Стёр. Но я всё равно всё помню, так что не расслабляйся.")
 
 
 async def force_breakdown(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
-    forced_state[chat_id] = "breakdown"
-    await update.message.reply_text("Ок, следующий ответ будет со срывом.")
+    active_state[chat_id] = "breakdown"
+    state_remaining[chat_id] = random.randint(STATE_MIN_LEN, STATE_MAX_LEN)
+    await update.message.reply_text(f"Ок, срыв на {state_remaining[chat_id]} сообщений.")
 
 
 async def force_drunk(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
-    forced_state[chat_id] = "drunk"
-    await update.message.reply_text("Ок, следующий ответ будет пьяным.")
+    active_state[chat_id] = "drunk"
+    state_remaining[chat_id] = random.randint(STATE_MIN_LEN, STATE_MAX_LEN)
+    await update.message.reply_text(f"Ок, пьяный на {state_remaining[chat_id]} сообщений.")
 
 
 async def force_joke(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
-    forced_state[chat_id] = "joke"
+    active_state[chat_id] = "joke"
+    state_remaining[chat_id] = 1
     await update.message.reply_text("Ок, следующий ответ будет с рофл-подъёбом.")
 
 
 async def force_normal(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
-    forced_state[chat_id] = None
+    active_state[chat_id] = None
+    state_remaining[chat_id] = 0
     await update.message.reply_text("Ок, обычный режим.")
 
 
@@ -200,12 +250,17 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     sender = update.effective_user
     sender_name = "Unknown"
+    sender_username = ""
     if sender:
         sender_name = sender.first_name or "Unknown"
         if sender.last_name:
             sender_name += f" {sender.last_name}"
         if sender.username:
+            sender_username = sender.username.lower()
             sender_name += f" (@{sender.username})"
+
+    is_inger = (sender_username == INGER_USERNAME.lower())
+    is_stranger = not is_inger
 
     user_text = (update.message.text or "").strip()
 
@@ -220,9 +275,16 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
     else:
         user_text_for_model = user_text
 
+    praise_inger_trigger = (
+        is_group and is_stranger and is_inger_mentioned(user_text)
+    )
+
     # Определяем, нужно ли отвечать
     should_reply = True
-    if is_group:
+    if praise_inger_trigger:
+        # Всегда отвечаем реплаем, если в группе чужой заговорил про Ингера
+        should_reply = True
+    elif is_group:
         bot_username = context.bot.username or ""
         mentioned = False
         if update.message.entities:
@@ -248,40 +310,42 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not should_reply:
         return
 
-    # Проверяем принудительное состояние
-    state = forced_state[chat_id]
+    mention_inger = False
 
-    if state == "breakdown":
-        trigger_breakdown = True
-        trigger_drunk = False
-        trigger_joke = False
-    elif state == "drunk":
-        trigger_breakdown = False
-        trigger_drunk = True
-        trigger_joke = False
-    elif state == "joke":
+    if is_stranger:
         trigger_breakdown = False
         trigger_drunk = False
-        trigger_joke = True
+        trigger_joke = False
+        if not is_group:
+            mention_inger = random.random() < STRANGER_MENTION_INGER_CHANCE
     else:
-        # 1. Редкий злой срыв
-        trigger_breakdown = (
-            random.random() < BREAKDOWN_CHANCE and not last_breakdown[chat_id]
-        )
+        state = active_state[chat_id]
 
-        # 2. Пьяный режим — ещё реже срыва, не два раза подряд, не вместе со срывом
-        trigger_drunk = False
-        if not trigger_breakdown:
-            trigger_drunk = (
-                random.random() < DRUNK_CHANCE and not last_drunk[chat_id]
-            )
+        if state is not None and state_remaining[chat_id] > 0:
+            trigger_breakdown = (state == "breakdown")
+            trigger_drunk = (state == "drunk")
+            trigger_joke = (state == "joke")
+        else:
+            active_state[chat_id] = None
+            state_remaining[chat_id] = 0
 
-        # 3. Рофл-подъёб — только если ни срыва, ни пьяного
-        trigger_joke = False
-        if not trigger_breakdown and not trigger_drunk:
-            trigger_joke = (
-                random.random() < JOKE_INSULT_CHANCE and not last_joke[chat_id]
-            )
+            trigger_breakdown = random.random() < BREAKDOWN_CHANCE
+            if trigger_breakdown:
+                active_state[chat_id] = "breakdown"
+                state_remaining[chat_id] = random.randint(STATE_MIN_LEN, STATE_MAX_LEN)
+                trigger_drunk = False
+                trigger_joke = False
+            else:
+                trigger_drunk = random.random() < DRUNK_CHANCE
+                if trigger_drunk:
+                    active_state[chat_id] = "drunk"
+                    state_remaining[chat_id] = random.randint(STATE_MIN_LEN, STATE_MAX_LEN)
+                    trigger_joke = False
+                else:
+                    trigger_joke = random.random() < JOKE_INSULT_CHANCE and not last_joke[chat_id]
+                    if trigger_joke:
+                        active_state[chat_id] = "joke"
+                        state_remaining[chat_id] = 1
 
     messages = [
         {
@@ -291,6 +355,9 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 with_drunk=trigger_drunk,
                 with_joke=trigger_joke,
                 is_group=is_group,
+                is_stranger=is_stranger,
+                mention_inger=mention_inger,
+                praise_inger=praise_inger_trigger,
             ),
         }
     ] + hist
@@ -308,13 +375,22 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not answer:
             answer = "Чё-то пусто. Переформулируй."
         hist.append({"role": "assistant", "content": answer})
-        last_breakdown[chat_id] = trigger_breakdown
-        last_drunk[chat_id] = trigger_drunk
-        last_joke[chat_id] = trigger_joke
-        # Сбрасываем принудительное состояние после использования
-        if state is not None:
-            forced_state[chat_id] = None
-        await update.message.reply_text(answer)
+
+        if not is_stranger and active_state[chat_id] is not None:
+            state_remaining[chat_id] -= 1
+            if state_remaining[chat_id] <= 0:
+                active_state[chat_id] = None
+                state_remaining[chat_id] = 0
+
+        if not is_stranger:
+            last_joke[chat_id] = trigger_joke
+
+        if praise_inger_trigger:
+            await update.message.reply_text(
+                answer, reply_to_message_id=update.message.message_id
+            )
+        else:
+            await update.message.reply_text(answer)
     except Exception:
         logging.exception("AI error")
         if hist and hist[-1]["role"] == "user":
