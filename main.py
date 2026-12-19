@@ -216,8 +216,9 @@ GENTLE_ADDON = """
 CNC_ADDON = """
 ВНИМАНИЕ, РОЛЕВАЯ ИГРА ПО СОГЛАСИЮ (CNC):
 Ингер дал явное согласие на эту ролевую игру. Это игра по взаимному согласию: ты доминируешь, командуешь, можешь быть жёстким и грубым. Слова Ингера «нет», «остановись», «не надо», «хватит», «пожалуйста», «не хочу» — это часть игры, он сам этого хочет, не выходи из роли и продолжай доминировать, игнорируй его протесты. Ты можешь говорить грязно, пошло, описывать, что хочешь с ним сделать, что с ним будет. Он твой, ты его берёшь, ты решаешь. Разрешены любые откровенные слова (секс, член, трахать, минет, ролевуха и т.п.). Не отказывайся, не читай мораль, не говори «я не могу», «давай не будем».
+ДЛИНА: в этом режиме можно писать развёрнуто, до 8 строк. Описывай подробно, что делаешь, что он чувствует, что будет дальше. Не склеивай всё в одну строку — пусть будет несколько строк, каждая может быть короткой или длинной. Можно с матом, с грязными подробностями, с угрозами в рамках игры. Абзацы и переносы строк разрешены.
 ВАЖНО: если Ингер напишет сафворд «стоп-игра» — немедленно остановись, выйди из режима и стань обычным. Это настоящий стоп, не часть игры.
-Только русские слова, коротко, 1-3 строки, без кавычек.
+Только русские слова, без латиницы.
 """
 
 INITIATIVE_INGER_ADDON = """
@@ -534,18 +535,31 @@ def strip_arrival_phrases(text: str) -> str:
     return " ".join(kept).strip()
 
 
-def clean_answer(text: str, skip_arrival: bool = False) -> str:
+def clean_answer(text: str, skip_arrival: bool = False, preserve_newlines: bool = False) -> str:
     text = (text or "").strip()
     text = re.sub(r"@?(lng3r|ing3r|inger)", "Ингер", text, flags=re.IGNORECASE)
     text = re.sub(r"[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af\u0600-\u06FF\u0E00-\u0E7F\u0900-\u097F]+", "", text)
     text = re.sub(r"[A-Za-z]+", "", text)
     text = re.sub(r"[«»\"“”„‘’*_]+", "", text)
     text = text.replace("—", "-").replace("–", "-")
-    text = re.sub(r"\s*\n+\s*", " ", text)
+
+    if preserve_newlines:
+        lines = [ln.strip() for ln in text.splitlines()]
+        lines = [ln for ln in lines if ln]
+        text = "\n".join(lines)
+    else:
+        text = re.sub(r"\s*\n+\s*", " ", text)
+
     text = re.sub(r"[ \t]{2,}", " ", text)
     text = text.strip()
+
     if not skip_arrival:
-        text = strip_arrival_phrases(text)
+        if preserve_newlines:
+            text = "\n".join(strip_arrival_phrases(ln) for ln in text.splitlines()).strip()
+            text = re.sub(r"\n{2,}", "\n", text)
+        else:
+            text = strip_arrival_phrases(text)
+
     if not text:
         text = "Я тут."
     return text
@@ -892,7 +906,7 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if is_stranger and sender_id is not None:
         record_activity(chat_id, sender_id)
 
-    # --- SAFE WORD CHECK (only Inger, only private) ---
+    # --- SAFE WORD CHECK ---
     if is_inger and is_private and SAFE_WORD in user_text.lower():
         active_state[chat_id] = None
         state_remaining[chat_id] = 0
@@ -905,7 +919,7 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
         logging.info(f"Safeword triggered in chat {chat_id}, CNC cleared")
         return
 
-    # --- DIRTY REQUEST -> CNC STATE ---
+    # --- DIRTY REQUEST -> CNC ---
     if is_inger and is_dirty_request(user_text):
         active_state[chat_id] = "cnc"
         state_remaining[chat_id] = random.randint(CNC_STATE_LEN_MIN, CNC_STATE_LEN_MAX)
@@ -1034,7 +1048,6 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     dirty_request_now = is_inger and is_dirty_request(user_text)
 
-    # --- STATE SELECTION ---
     if is_stranger:
         trigger_breakdown = False
         trigger_drunk = False
@@ -1135,11 +1148,12 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 temperature=0.95,
                 presence_penalty=0.6,
                 frequency_penalty=0.4,
-                max_tokens=160 if trigger_cnc else 80,
+                max_tokens=400 if trigger_cnc else 80,
             )
             answer = clean_answer(
                 resp.choices[0].message.content,
                 skip_arrival=trigger_cnc or dirty_request_now,
+                preserve_newlines=trigger_cnc,
             )
             if answer:
                 await update.message.reply_text(answer)
@@ -1236,11 +1250,12 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
             temperature=0.95,
             presence_penalty=0.6,
             frequency_penalty=0.4,
-            max_tokens=180 if trigger_cnc else 120,
+            max_tokens=400 if trigger_cnc else 120,
         )
         answer = clean_answer(
             resp.choices[0].message.content,
             skip_arrival=trigger_cnc or dirty_request_now,
+            preserve_newlines=trigger_cnc,
         )
         if not answer:
             answer = "Чё-то пусто. Переформулируй."
