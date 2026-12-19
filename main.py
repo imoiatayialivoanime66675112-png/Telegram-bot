@@ -116,6 +116,7 @@ history = defaultdict(list)
 last_breakdown = defaultdict(bool)
 last_drunk = defaultdict(bool)
 last_joke = defaultdict(bool)
+forced_state = defaultdict(lambda: None)  # "breakdown", "drunk", "joke" или None
 MAX_HISTORY = 24
 MAX_USER_MESSAGE_LEN = 4000
 
@@ -154,6 +155,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     last_breakdown[chat_id] = False
     last_drunk[chat_id] = False
     last_joke[chat_id] = False
+    forced_state[chat_id] = None
     await update.message.reply_text("Явился. Ну давай, рассказывай, где тебя носило.")
 
 
@@ -163,7 +165,32 @@ async def reset(update: Update, context: ContextTypes.DEFAULT_TYPE):
     last_breakdown[chat_id] = False
     last_drunk[chat_id] = False
     last_joke[chat_id] = False
+    forced_state[chat_id] = None
     await update.message.reply_text("Стёр. Но я всё равно всё помню, так что не расслабляйся.")
+
+
+async def force_breakdown(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    chat_id = update.effective_chat.id
+    forced_state[chat_id] = "breakdown"
+    await update.message.reply_text("Ок, следующий ответ будет со срывом.")
+
+
+async def force_drunk(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    chat_id = update.effective_chat.id
+    forced_state[chat_id] = "drunk"
+    await update.message.reply_text("Ок, следующий ответ будет пьяным.")
+
+
+async def force_joke(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    chat_id = update.effective_chat.id
+    forced_state[chat_id] = "joke"
+    await update.message.reply_text("Ок, следующий ответ будет с рофл-подъёбом.")
+
+
+async def force_normal(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    chat_id = update.effective_chat.id
+    forced_state[chat_id] = None
+    await update.message.reply_text("Ок, обычный режим.")
 
 
 async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -221,24 +248,40 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not should_reply:
         return
 
-    # 1. Редкий злой срыв
-    trigger_breakdown = (
-        random.random() < BREAKDOWN_CHANCE and not last_breakdown[chat_id]
-    )
+    # Проверяем принудительное состояние
+    state = forced_state[chat_id]
 
-    # 2. Пьяный режим — ещё реже срыва, не два раза подряд, не вместе со срывом
-    trigger_drunk = False
-    if not trigger_breakdown:
-        trigger_drunk = (
-            random.random() < DRUNK_CHANCE and not last_drunk[chat_id]
+    if state == "breakdown":
+        trigger_breakdown = True
+        trigger_drunk = False
+        trigger_joke = False
+    elif state == "drunk":
+        trigger_breakdown = False
+        trigger_drunk = True
+        trigger_joke = False
+    elif state == "joke":
+        trigger_breakdown = False
+        trigger_drunk = False
+        trigger_joke = True
+    else:
+        # 1. Редкий злой срыв
+        trigger_breakdown = (
+            random.random() < BREAKDOWN_CHANCE and not last_breakdown[chat_id]
         )
 
-    # 3. Рофл-подъёб — только если ни срыва, ни пьяного
-    trigger_joke = False
-    if not trigger_breakdown and not trigger_drunk:
-        trigger_joke = (
-            random.random() < JOKE_INSULT_CHANCE and not last_joke[chat_id]
-        )
+        # 2. Пьяный режим — ещё реже срыва, не два раза подряд, не вместе со срывом
+        trigger_drunk = False
+        if not trigger_breakdown:
+            trigger_drunk = (
+                random.random() < DRUNK_CHANCE and not last_drunk[chat_id]
+            )
+
+        # 3. Рофл-подъёб — только если ни срыва, ни пьяного
+        trigger_joke = False
+        if not trigger_breakdown and not trigger_drunk:
+            trigger_joke = (
+                random.random() < JOKE_INSULT_CHANCE and not last_joke[chat_id]
+            )
 
     messages = [
         {
@@ -268,6 +311,9 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
         last_breakdown[chat_id] = trigger_breakdown
         last_drunk[chat_id] = trigger_drunk
         last_joke[chat_id] = trigger_joke
+        # Сбрасываем принудительное состояние после использования
+        if state is not None:
+            forced_state[chat_id] = None
         await update.message.reply_text(answer)
     except Exception:
         logging.exception("AI error")
@@ -280,6 +326,10 @@ def main():
     app = Application.builder().token(TELEGRAM_BOT_TOKEN).build()
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("reset", reset))
+    app.add_handler(CommandHandler("breakdown", force_breakdown))
+    app.add_handler(CommandHandler("drunk", force_drunk))
+    app.add_handler(CommandHandler("joke", force_joke))
+    app.add_handler(CommandHandler("normal", force_normal))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, chat))
     app.run_polling(drop_pending_updates=True)
 
