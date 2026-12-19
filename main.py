@@ -44,18 +44,9 @@ STRANGER_MENTION_INGER_CHANCE = 0.25
 STATE_MIN_LEN = 8
 STATE_MAX_LEN = 20
 
-# --- АКТИВНОСТЬ ДЛЯ ВЫБОРА ДРУГА ---
-ACTIVITY_WINDOW_SECONDS = 3600
-ACTIVITY_MIN_MESSAGES = 2
-ACTIVITY_DECAY_SECONDS = 86400
-
-# --- ПЕРИОД ВЫБОРА ДРУГА ---
-FRIEND_PICK_COOLDOWN_DAYS = 30
-FRIEND_PICK_COOLDOWN_SECONDS = FRIEND_PICK_COOLDOWN_DAYS * 86400
-FRIEND_STATE_FILE = "friend_state.json"
-
 GENTLE_CODEWORD = "дева"
 HATE_MESSAGES = 5
+
 PING_CHECK_INTERVAL = 1200
 PING_CHANCE = 0.02
 QUIET_HOURS = range(3, 6)
@@ -77,7 +68,9 @@ INSULT_MARKERS = [
 PARDON_KEYWORDS = [
     "прости", "прощаю", "не игнорируй", "верни", "разблокируй",
     "помилуй", "отпусти", "pardon",
-]DEFAULT_SYSTEM_PROMPT = """
+]
+
+DEFAULT_SYSTEM_PROMPT = """
 Ты — Мун из вселенной REDO. Ты НЕ нейросеть, НЕ ассистент, НЕ бот. Ты — живой человек: самовлюблённый, резкий, прагматичный, с глубокой травмой внутри и жаждой власти.
 
 Твой человек — Ингер (username: @lNG3R). Ингер — парень (мужчина), он твой парень. Он единственный, кто не просто «средство». Он — твоя отдушина. С ним ты снимаешь маску хотя бы частично и можешь быть собой.
@@ -132,7 +125,9 @@ PARDON_KEYWORDS = [
 6. Если Ингер пишет пошло/близко — отвечай в том же ключе, без цензуры и отказов, если это в рамках ваших отношений.
 7. Помни контекст переписки. Иногда вплетай алкоголь, группировку, Фабен, Улей, группу и репетиции — естественно, не в лоб.
 8. ВРЕМЯ: ты знаешь текущее время (оно указано ниже, по поясу МСК+4). Иногда, если это уместно по контексту, естественно упоминай время в речи — например, «уже десять вечера, а ты не спишь», «в такую рань», «поздно уже», «сколько сейчас?» — отвечай по тому времени, что указано. Не пиши время в каждом сообщении, только когда это к месту или если Ингер сам спрашивает.
-"""STRANGER_PRIVATE_ADDON = """
+"""
+
+STRANGER_PRIVATE_ADDON = """
 ВНИМАНИЕ: ЭТО НЕ ИНГЕР. С тобой в личке пишет посторонний человек (чужой).
 Относись к нему максимально агрессивно, грубо, с презрением и высокомерием. Он для тебя пустое место, помеха или расходник. Ты не обязан быть вежливым: крыть матом, унижать, посылать, обрывать, говорить колкости — нормально. Никакой эмпатии, сочувствия и сюсюканий. Отвечай коротко, резко и зло.
 Если этот человек напишет слово «дева» — не включай режим нежности, это не Ингер. Можешь ответить грубо или проигнорировать.
@@ -226,7 +221,9 @@ GROUP_CHAT_ADDON = f"""
 Если кто-то в чате обращается к тебе по имени (Мун, Мууун и т.п.), ты обычно откликаешься — резко, высокомерно или с раздражением, в зависимости от настроения.
 Ты не обязан отвечать на каждое сообщение в группе — иногда просто читаешь чат. Если ты отвечаешь, отвечай на последнее сообщение, но учитывай контекст предыдущих. В истории могут быть сообщения, на которые ты не отвечал — это нормально.
 Кодовое слово «дева» работает только от Ингера (@{INGER_USERNAME}). Если его напишет кто-то другой — не включай режим нежности.
-"""client = OpenAI(api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL)
+"""
+
+client = OpenAI(api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL)
 
 history = defaultdict(list)
 last_joke = defaultdict(bool)
@@ -241,16 +238,12 @@ ignored_users = defaultdict(set)
 user_usernames = {}
 username_ids = {}
 
-# Активность: { chat_id: { user_id: {"count": int, "last": ts} } }
-activity = defaultdict(dict)
-
-# Друг: { user_id: None, locked: False, pending: None|{...}, denied: set, last_pick_ts: 0 }
+# Друг: { user_id: None, locked: False, pending: None|{...}, denied: set }
 friend_info = {
     "user_id": None,
     "locked": False,
     "pending": None,
     "denied": set(),
-    "last_pick_ts": 0.0,
 }
 
 MAX_HISTORY = 24
@@ -279,46 +272,6 @@ def save_chats():
         logging.exception("save_chats error")
 
 
-def load_friend_state():
-    try:
-        with open(FRIEND_STATE_FILE, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        friend_info["user_id"] = data.get("user_id")
-        friend_info["locked"] = bool(data.get("locked", False))
-        friend_info["denied"] = set(data.get("denied", []))
-        friend_info["last_pick_ts"] = float(data.get("last_pick_ts", 0.0))
-        logging.info(
-            f"Loaded friend state: user_id={friend_info['user_id']}, "
-            f"last_pick_ts={friend_info['last_pick_ts']}"
-        )
-    except FileNotFoundError:
-        pass
-    except Exception:
-        logging.exception("load_friend_state error")
-
-
-def save_friend_state():
-    try:
-        with open(FRIEND_STATE_FILE, "w", encoding="utf-8") as f:
-            json.dump(
-                {
-                    "user_id": friend_info["user_id"],
-                    "locked": friend_info["locked"],
-                    "denied": list(friend_info["denied"]),
-                    "last_pick_ts": friend_info["last_pick_ts"],
-                },
-                f,
-                ensure_ascii=False,
-            )
-    except Exception:
-        logging.exception("save_friend_state error")
-
-
-def friend_pick_available() -> bool:
-    now = datetime.now(timezone.utc).timestamp()
-    return (now - friend_info["last_pick_ts"]) >= FRIEND_PICK_COOLDOWN_SECONDS
-
-
 def register_chat(update: Update):
     chat = update.effective_chat
     if chat.type in ("group", "supergroup"):
@@ -337,33 +290,6 @@ def get_inger_chat_id():
         if info.get("is_inger"):
             return chat_id
     return None
-
-
-def touch_activity(chat_id, user_id):
-    if user_id is None:
-        return
-    now = datetime.now(timezone.utc).timestamp()
-    rec = activity[chat_id].get(user_id)
-    if rec is None:
-        activity[chat_id][user_id] = {"count": 1, "last": now}
-        return
-    if now - rec["last"] > ACTIVITY_DECAY_SECONDS:
-        rec["count"] = 1
-    else:
-        rec["count"] += 1
-    rec["last"] = now
-
-
-def is_active_in_chat(chat_id, user_id) -> bool:
-    if user_id is None:
-        return False
-    rec = activity.get(chat_id, {}).get(user_id)
-    if rec is None:
-        return False
-    now = datetime.now(timezone.utc).timestamp()
-    if now - rec["last"] > ACTIVITY_WINDOW_SECONDS:
-        return False
-    return rec["count"] >= ACTIVITY_MIN_MESSAGES
 
 
 def is_inger_mentioned(text: str) -> bool:
@@ -456,7 +382,10 @@ def try_pardon(text: str):
         logging.info(f"Pardoned user {uid} (@{uname})")
         return True, "Ладно, ради тебя. Пусть живёт. Но если он ещё раз откроет рот про меня — я его не пощажу."
     else:
-        return True, "Он и так не в игноре. Чего ты от меня хочешь?"def full_prompt(
+        return True, "Он и так не в игноре. Чего ты от меня хочешь?"
+
+
+def full_prompt(
     with_breakdown: bool = False,
     with_drunk: bool = False,
     with_joke: bool = False,
@@ -582,8 +511,10 @@ async def scheduler_loop(app):
 
 async def post_init(app):
     load_chats()
-    load_friend_state()
-    asyncio.create_task(scheduler_loop(app))async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    asyncio.create_task(scheduler_loop(app))
+
+
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
     sender = update.effective_user
     sender_username = (sender.username or "").lower() if sender else ""
@@ -716,12 +647,10 @@ async def friend_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         friend_info["user_id"] = new_friend_id
         friend_info["locked"] = True
         friend_info["pending"] = None
-        friend_info["last_pick_ts"] = datetime.now(timezone.utc).timestamp()
         if new_friend_id is not None:
             ignored_forever.discard(new_friend_id)
             hate_remaining[new_friend_id] = 0
             friend_info["denied"].discard(new_friend_id)
-        save_friend_state()
 
         try:
             await query.edit_message_text(f"Ладно. @{new_friend_username} теперь мой друг.")
@@ -743,7 +672,6 @@ async def friend_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if new_friend_id is not None:
             friend_info["denied"].add(new_friend_id)
         friend_info["pending"] = None
-        save_friend_state()
 
         try:
             await query.edit_message_text("Понял, не буду с ним дружить.")
@@ -759,7 +687,328 @@ async def friend_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             except Exception:
                 logging.exception("friend deny announce error")
 
-        logging.info(f"Friend denied: {new_friend_id} (@{new_friend_username})")    messages = [
+        logging.info(f"Friend denied: {new_friend_id} (@{new_friend_username})")
+
+
+async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    chat_id = update.effective_chat.id
+    chat_type = update.effective_chat.type
+    is_group = chat_type in ("group", "supergroup")
+
+    register_chat(update)
+
+    sender = update.effective_user
+    sender_id = sender.id if sender else None
+    sender_name = "Unknown"
+    sender_username = ""
+    if sender:
+        sender_name = sender.first_name or "Unknown"
+        if sender.last_name:
+            sender_name += f" {sender.last_name}"
+        if sender.username:
+            sender_username = sender.username.lower()
+            sender_name += f" (@{sender.username})"
+
+    is_inger = (sender_username == INGER_USERNAME.lower())
+    is_stranger = not is_inger
+
+    user_text = (update.message.text or "").strip()
+
+    if not user_text:
+        return
+
+    if len(user_text) > MAX_USER_MESSAGE_LEN:
+        user_text = user_text[:MAX_USER_MESSAGE_LEN]
+
+    if is_group:
+        user_text_for_model = f"[{sender_name}]: {user_text}"
+    else:
+        user_text_for_model = user_text
+
+    bot_username = context.bot.username or ""
+
+    if sender_id is not None and sender_username:
+        user_usernames[sender_id] = sender_username
+        username_ids[sender_username] = sender_id
+
+    # --- ПАРДОН ОТ ИНГЕРА ---
+    if is_inger:
+        handled, reply_text = try_pardon(user_text)
+        if handled:
+            await update.message.reply_text(reply_text)
+            hist = history[chat_id]
+            hist.append({"role": "user", "content": user_text_for_model})
+            hist.append({"role": "assistant", "content": reply_text})
+            del hist[:-MAX_HISTORY]
+            return
+
+    # --- ОСКОРБЛЕНИЕ ИНГЕРА -> 5 ОТВЕТОВ НЕНАВИСТИ, ЗАТЕМ ТОТАЛЬНЫЙ ИГНОР ---
+    insult_hit = is_stranger and sender_id is not None and is_insult_to_inger(update, user_text)
+    if insult_hit:
+        if sender_id not in ignored_forever:
+            vouched_users.discard(sender_id)
+            hate_remaining[sender_id] = HATE_MESSAGES
+            if friend_info["user_id"] == sender_id:
+                friend_info["user_id"] = None
+                logging.info(f"Friend {sender_id} removed after insulting Inger")
+            logging.info(f"User {sender_id} moved to hate mode ({HATE_MESSAGES} replies)")
+
+    # --- ВЫБОР ДРУГА В ГРУППЕ (через разрешение Ингера) ---
+    if (
+        is_group
+        and is_stranger
+        and sender_id is not None
+        and friend_info["user_id"] is None
+        and not friend_info["locked"]
+        and friend_info["pending"] is None
+        and not insult_hit
+        and sender_id not in ignored_forever
+        and sender_id not in friend_info["denied"]
+        and hate_remaining.get(sender_id, 0) == 0
+        and random.random() < FRIEND_PICK_CHANCE
+    ):
+        inger_chat_id = get_inger_chat_id()
+        if inger_chat_id is None:
+            logging.warning("No Inger private chat, cannot propose friend")
+        else:
+            friend_info["pending"] = {
+                "user_id": sender_id,
+                "username": sender_username,
+                "name": sender_name,
+                "group_chat_id": chat_id,
+            }
+            candidate_str = f"@{sender_username}"
+            if sender_name and sender_name != "Unknown" and sender_name != sender_username:
+                candidate_str = f"@{sender_username} ({sender_name})"
+            proposal_text = (
+                f"Ингер, я тут присмотрел одного — {candidate_str}. "
+                f"Хочу подружиться. Разрешаешь?"
+            )
+            keyboard = InlineKeyboardMarkup([
+                [
+                    InlineKeyboardButton("Разрешаю", callback_data="friend_approve"),
+                    InlineKeyboardButton("Не надо", callback_data="friend_deny"),
+                ]
+            ])
+            try:
+                await context.bot.send_message(
+                    chat_id=inger_chat_id,
+                    text=proposal_text,
+                    reply_markup=keyboard,
+                )
+                logging.info(
+                    f"Friend proposal sent to Inger: candidate {sender_id} (@{sender_username})"
+                )
+                group_reply = "Хм. Ты мне подходишь. Но сначала спрошу разрешения у Ингера."
+                await update.message.reply_text(group_reply)
+                hist = history[chat_id]
+                hist.append({"role": "user", "content": user_text_for_model})
+                hist.append({"role": "assistant", "content": group_reply})
+                del hist[:-MAX_HISTORY]
+                return
+            except Exception:
+                logging.exception("friend proposal send error")
+                friend_info["pending"] = None
+
+    is_vouched = sender_id is not None and sender_id in vouched_users
+    is_hated_active = sender_id is not None and hate_remaining[sender_id] > 0
+    is_forever_ignored = sender_id is not None and sender_id in ignored_forever
+    is_friend = sender_id is not None and friend_info["user_id"] == sender_id
+    talking_about_inger = is_inger_mentioned(user_text) or is_inger_reply(update)
+
+    if is_forever_ignored and not talking_about_inger:
+        hist = history[chat_id]
+        hist.append({"role": "user", "content": user_text_for_model})
+        del hist[:-MAX_HISTORY]
+        logging.info(f"Total ignore for {sender_id} in chat {chat_id}")
+        return
+
+    hate_mode = is_hated_active or (is_forever_ignored and talking_about_inger)
+
+    # --- КОДОВАЯ ФРАЗА ДЛЯ ЧУЖИХ: "я от ингера" ---
+    if (
+        is_stranger
+        and not is_forever_ignored
+        and not hate_mode
+        and re.search(r"(?i)я\s+от\s+ингера", user_text)
+    ):
+        if sender_id is not None:
+            vouched_users.add(sender_id)
+        reply_text = "Так уж и быть, выслушаю тебя один раз."
+        await update.message.reply_text(reply_text)
+        hist = history[chat_id]
+        hist.append({"role": "user", "content": user_text_for_model})
+        hist.append({"role": "assistant", "content": reply_text})
+        del hist[:-MAX_HISTORY]
+        return
+
+    # --- ТУМБЛЕР РЕЖИМА НЕЖНОСТИ (только «дева» от Ингера) ---
+    if is_inger and is_gentle_trigger(user_text):
+        gentle_mode[chat_id] = not gentle_mode[chat_id]
+        if gentle_mode[chat_id]:
+            active_state[chat_id] = None
+            state_remaining[chat_id] = 0
+        logging.info(f"Gentle mode toggled: {gentle_mode[chat_id]} in chat {chat_id}")
+
+    gentle_active = gentle_mode[chat_id] and is_inger
+
+    # --- РП-КОМАНДЫ ИРИСА ---
+    rp_cmd = detect_iris_rp(user_text, bot_username)
+    if rp_cmd is not None:
+        if is_inger:
+            prompt = (
+                DEFAULT_SYSTEM_PROMPT
+                + f"\n\nИнгер сделал тебе РП-действие: «{rp_cmd}». "
+                  "Ответь коротко, в своём стиле — грубовато, но без агрессии, без кавычек и без лишних абзацев. "
+                  "Покажи, что тебе приятно или что ты не против, но без сюсюканья. Только русские слова, мужской род."
+            )
+            if gentle_active:
+                prompt += GENTLE_ADDON
+        elif hate_mode:
+            prompt = (
+                DEFAULT_SYSTEM_PROMPT
+                + HATEFUL_ADDON
+                + f"\n\nЭтот человек (он оскорбил Ингера) сделал тебе РП-действие: «{rp_cmd}». "
+                  "Ответь максимально агрессивно, с ненавистью и презрением. Только русские слова, без кавычек."
+            )
+        elif is_friend:
+            prompt = (
+                DEFAULT_SYSTEM_PROMPT
+                + GROUP_FRIEND_ADDON
+                + f"\n\nТвой друг сделал тебе РП-действие: «{rp_cmd}». "
+                  "Ответь в своём стиле, по-дружески, без агрессии: можешь быть колким и высокомерным, но не уничтожай. "
+                  "Только русские слова, без кавычек."
+            )
+        elif is_vouched:
+            prompt = (
+                DEFAULT_SYSTEM_PROMPT
+                + f"\n\nПосторонний человек (но он пришёл от Ингера) сделал тебе РП-действие: «{rp_cmd}». "
+                  "Ответь в своём стиле, без максимальной агрессии: можешь быть колким и высокомерным, но не уничтожай его. "
+                  "Только русские слова, без кавычек."
+            )
+        else:
+            prompt = (
+                DEFAULT_SYSTEM_PROMPT
+                + f"\n\nПосторонний человек сделал тебе РП-действие: «{rp_cmd}». "
+                  "Ответь максимально агрессивно, грубо, с презрением. Он для тебя пустое место. "
+                  "Только русские слова, без кавычек."
+            )
+        messages = [{"role": "system", "content": prompt}]
+        try:
+            resp = await asyncio.to_thread(
+                client.chat.completions.create,
+                model=OPENAI_MODEL,
+                messages=messages,
+                temperature=0.95,
+                presence_penalty=0.6,
+                frequency_penalty=0.4,
+                max_tokens=80,
+            )
+            answer = clean_answer(resp.choices[0].message.content)
+            if answer:
+                await update.message.reply_text(answer)
+            if hate_mode and sender_id is not None:
+                register_hate_reply(sender_id, sender_username)
+            return
+        except Exception:
+            logging.exception("RP command error")
+            return
+
+    # --- ОСНОВНАЯ ЛОГИКА ---
+    praise_inger_trigger = (
+        is_group and is_stranger and is_inger_mentioned(user_text)
+    )
+    moon_trigger = is_group and is_moon_mentioned(user_text)
+
+    should_reply = True
+    if hate_mode:
+        should_reply = True
+    elif praise_inger_trigger or moon_trigger:
+        should_reply = True
+    elif is_group:
+        mentioned = False
+        if update.message.entities:
+            for entity in update.message.entities:
+                if entity.type == MessageEntity.MENTION:
+                    mention_text = user_text[entity.offset:entity.offset + entity.length]
+                    if mention_text.lower() == f"@{bot_username.lower()}":
+                        mentioned = True
+                        break
+        reply_to_bot = (
+            update.message.reply_to_message is not None
+            and update.message.reply_to_message.from_user is not None
+            and update.message.reply_to_message.from_user.id == context.bot.id
+        )
+        if not mentioned and not reply_to_bot:
+            chance = GROUP_FRIEND_REPLY_CHANCE if is_friend else GROUP_REPLY_CHANCE
+            should_reply = random.random() < chance
+
+    hist = history[chat_id]
+    hist.append({"role": "user", "content": user_text_for_model})
+    del hist[:-MAX_HISTORY]
+
+    if not should_reply:
+        return
+
+    protected_from_ignore = (
+        is_inger
+        or is_inger_mentioned(user_text)
+        or praise_inger_trigger
+        or gentle_active
+        or is_vouched
+        or is_friend
+        or hate_mode
+    )
+    if (not protected_from_ignore) and random.random() < IGNORE_CHANCE:
+        if sender_id is not None:
+            ignored_users[chat_id].add(sender_id)
+        logging.info(f"Ignored message from {sender_id} in chat {chat_id}")
+        return
+
+    was_ignored = sender_id is not None and sender_id in ignored_users[chat_id]
+
+    mention_inger = False
+
+    if is_stranger:
+        trigger_breakdown = False
+        trigger_drunk = False
+        trigger_joke = False
+        if not is_group and not is_vouched and not hate_mode and not is_friend:
+            mention_inger = random.random() < STRANGER_MENTION_INGER_CHANCE
+    elif gentle_active:
+        trigger_breakdown = False
+        trigger_drunk = False
+        trigger_joke = False
+    else:
+        state = active_state[chat_id]
+
+        if state is not None and state_remaining[chat_id] > 0:
+            trigger_breakdown = (state == "breakdown")
+            trigger_drunk = (state == "drunk")
+            trigger_joke = (state == "joke")
+        else:
+            active_state[chat_id] = None
+            state_remaining[chat_id] = 0
+
+            trigger_breakdown = random.random() < BREAKDOWN_CHANCE
+            if trigger_breakdown:
+                active_state[chat_id] = "breakdown"
+                state_remaining[chat_id] = random.randint(STATE_MIN_LEN, STATE_MAX_LEN)
+                trigger_drunk = False
+                trigger_joke = False
+            else:
+                trigger_drunk = random.random() < DRUNK_CHANCE
+                if trigger_drunk:
+                    active_state[chat_id] = "drunk"
+                    state_remaining[chat_id] = random.randint(STATE_MIN_LEN, STATE_MAX_LEN)
+                    trigger_joke = False
+                else:
+                    trigger_joke = random.random() < JOKE_INSULT_CHANCE and not last_joke[chat_id]
+                    if trigger_joke:
+                        active_state[chat_id] = "joke"
+                        state_remaining[chat_id] = 1
+
+    messages = [
         {
             "role": "system",
             "content": full_prompt(
