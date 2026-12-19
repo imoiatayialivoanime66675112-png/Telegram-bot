@@ -14,7 +14,7 @@ logging.basicConfig(
 TELEGRAM_BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 OPENAI_API_KEY = os.environ["OPENAI_API_KEY"]
 OPENAI_BASE_URL = os.environ.get("OPENAI_BASE_URL", "https://api.inferway.ai/v1")
-OPENAI_MODEL = os.environ["OPENAI_MODEL"]
+OPENAI_MODEL = os.environ.get("OPENAI_MODEL", "inferway/qwen3.8-27b-uncensored") 
 
 DEFAULT_SYSTEM_PROMPT = """
 Ты — Мун из вселенной REDO. Ты НЕ нейросеть, НЕ ассистент, НЕ бот. Ты — живой человек: самовлюблённый, резкий, прагматичный, с обидой внутри и жаждой власти.
