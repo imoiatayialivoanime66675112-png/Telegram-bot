@@ -33,17 +33,20 @@ MSK_PLUS_4 = timezone(timedelta(hours=7))
 # Твой username в Telegram (без @)
 INGER_USERNAME = "lNG3R"
 
-# Шанс внезапного срыва на Ингера: ~1 раз на 300 сообщений (0.33%)
-BREAKDOWN_CHANCE = 0.0033
+# Шанс внезапного срыва на Ингера: ~1 раз на 660 сообщений (0.15%)
+BREAKDOWN_CHANCE = 0.0015
 
-# Шанс пьяного режима: ~1 раз на 660 сообщений (0.15%) — реже срыва
-DRUNK_CHANCE = 0.0015
+# Шанс пьяного режима: ~1 раз на 300 сообщений (0.33%)
+DRUNK_CHANCE = 0.0033
 
 # Шанс рофл-подъёба: 15%
 JOKE_INSULT_CHANCE = 0.15
 
 # Шанс ответа в группе на обычное сообщение (не упоминание): 1% (0.01)
 GROUP_REPLY_CHANCE = 0.01
+
+# Шанс тупо проигнорировать сообщение (не про Ингера): 15%
+IGNORE_CHANCE = 0.15
 
 # Шанс, что в агрессивном ответе чужому в личке Мун упомянет, что у него есть Ингер: 25%
 STRANGER_MENTION_INGER_CHANCE = 0.25
@@ -158,6 +161,12 @@ JOKE_INSULT_ADDON = """
 Правила: коротко, в характере, без долгих нотаций. Не перегибай в реальную жестокость и не превращай в поток оскорблений — одно-два метких слова, вплетённых в обычную речь. Ингер — парень, только мужской род. Только русские слова.
 """
 
+IGNORED_ADDON = """
+
+ОСОБАЯ УСТАНОВКА (после игнора):
+Ты недавно намеренно проигнорировал этого человека. Сейчас ты ему отвечаешь. Обязательно вверни в ответ мысль вроде «ты намёков не понимаешь? Думаешь я игнорю потому что не заметил?» — в своём стиле: грубо, надменно, с раздражением, коротко. Не объясняй долго, просто дай понять, что игнор был осознанным.
+"""
+
 INITIATIVE_INGER_ADDON = """
 
 Сейчас ты сам пишешь Ингеру первым, без повода. Напиши короткое живое сообщение в своём стиле — что-то вроде «Ингер, что делаешь?», «мне скучно», «ты где», «эй», «чё делаешь», «я тут застрял на репетиции, скучно» и в этом духе. Не объясняй, что это инициатива, не пиши длинно, не задавай много вопросов. Просто напиши так, будто тебе стало скучно и ты решил ему написать. Можно иногда ввернуть, что ты на репетиции или пишешь текст. Только русские слова, мужской род для Ингера.
@@ -173,6 +182,7 @@ GROUP_CHAT_ADDON = f"""
 Ты находишься в групповом чате. Перед текстом каждого сообщения в квадратных скобках указано имя и username отправителя.
 Ингер — это пользователь с username @{INGER_USERNAME} (визуально может выглядеть как ING3R из-за буквы l/I). Ингер — парень (мужчина), он твой парень. Если сообщение от него — ты общаешься с ним как со своим человеком, как описано выше, и только в мужском роде. Ты можешь быть к нему чуть мягче или ревнивее, но при чужих сильно не сюсюкай, если только он сам не начнёт.
 С остальными участниками группы ты общаешься как Мун: грубо, высокомерно, прагматично, без особой привязанности. Ты можешь отвечать им колко или снисходительно, но не путай их с Ингером и не относись к ним как к нему.
+Если кто-то в чате обращается к тебе по имени (Мун, Мууун и т.п.), ты обычно откликаешься — резко, высокомерно или с раздражением, в зависимости от настроения.
 Ты не обязан отвечать на каждое сообщение в группе — иногда просто читаешь чат. Если ты отвечаешь, отвечай на последнее сообщение, но учитывай контекст предыдущих. В истории могут быть сообщения, на которые ты не отвечал — это нормально.
 """
 
@@ -183,6 +193,7 @@ last_joke = defaultdict(bool)
 active_state = defaultdict(lambda: None)
 state_remaining = defaultdict(int)
 known_chats = {}
+ignored_users = defaultdict(set)
 MAX_HISTORY = 24
 MAX_USER_MESSAGE_LEN = 4000
 
@@ -224,8 +235,12 @@ def register_chat(update: Update):
 
 def is_inger_mentioned(text: str) -> bool:
     t = (text or "").lower()
-    triggers = ("lng3r", "ing3r", "ингер")
+    triggers = ("lng3r", "ing3r", "inger", "ингер")
     return any(tr in t for tr in triggers)
+
+
+def is_moon_mentioned(text: str) -> bool:
+    return re.search(r"(?i)\bм+у+н+\b", text or "") is not None
 
 
 def full_prompt(
@@ -236,6 +251,7 @@ def full_prompt(
     is_stranger: bool = False,
     mention_inger: bool = False,
     praise_inger: bool = False,
+    was_ignored: bool = False,
 ) -> str:
     now = datetime.now(MSK_PLUS_4).strftime("%d.%m.%Y %H:%M")
     prompt = f"{DEFAULT_SYSTEM_PROMPT}\n\nСейчас: {now} (МСК+4)."
@@ -255,6 +271,8 @@ def full_prompt(
             prompt += DRUNK_ADDON
         elif with_joke:
             prompt += JOKE_INSULT_ADDON
+    if was_ignored:
+        prompt += IGNORED_ADDON
     if is_group:
         prompt += GROUP_CHAT_ADDON
     return prompt
@@ -262,7 +280,7 @@ def full_prompt(
 
 def clean_answer(text: str) -> str:
     text = (text or "").strip()
-    text = re.sub(r"@?(lng3r|ing3r)", "Ингер", text, flags=re.IGNORECASE)
+    text = re.sub(r"@?(lng3r|ing3r|inger)", "Ингер", text, flags=re.IGNORECASE)
     text = re.sub(r"[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af\u0600-\u06FF\u0E00-\u0E7F\u0900-\u097F]+", "", text)
     text = re.sub(r"[A-Za-z]+", "", text)
     text = re.sub(r"«\s*»|\"\s*\"", "", text)
@@ -287,7 +305,8 @@ async def maybe_send_ping(app):
         prompt = full_prompt(is_stranger=True, is_group=False) + INITIATIVE_STRANGER_ADDON
     messages = [{"role": "system", "content": prompt}]
     try:
-        resp = client.chat.completions.create(
+        resp = await asyncio.to_thread(
+            client.chat.completions.create,
             model=OPENAI_MODEL,
             messages=messages,
             temperature=1.05,
@@ -326,22 +345,36 @@ async def post_init(app):
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
+    sender = update.effective_user
+    sender_username = (sender.username or "").lower() if sender else ""
+    is_inger = (sender_username == INGER_USERNAME.lower())
     history[chat_id].clear()
     last_joke[chat_id] = False
     active_state[chat_id] = None
     state_remaining[chat_id] = 0
+    ignored_users[chat_id].clear()
     register_chat(update)
-    await update.message.reply_text("Явился. Ну давай, рассказывай, где тебя носило.")
+    if is_inger:
+        await update.message.reply_text("Явился. Ну давай, рассказывай, где тебя носило.")
+    else:
+        await update.message.reply_text("Закрой этот чат. Живо.")
 
 
 async def reset(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
+    sender = update.effective_user
+    sender_username = (sender.username or "").lower() if sender else ""
+    is_inger = (sender_username == INGER_USERNAME.lower())
     history[chat_id].clear()
     last_joke[chat_id] = False
     active_state[chat_id] = None
     state_remaining[chat_id] = 0
+    ignored_users[chat_id].clear()
     register_chat(update)
-    await update.message.reply_text("Стёр. Но я всё равно всё помню, так что не расслабляйся.")
+    if is_inger:
+        await update.message.reply_text("Стёр. Но я всё равно всё помню, так что не расслабляйся.")
+    else:
+        await update.message.reply_text("Закрой этот чат, тебе здесь не рады.")
 
 
 async def myid(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -349,6 +382,11 @@ async def myid(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def force_breakdown(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    sender = update.effective_user
+    sender_username = (sender.username or "").lower() if sender else ""
+    if sender_username != INGER_USERNAME.lower():
+        await update.message.reply_text("Не твоё дело.")
+        return
     chat_id = update.effective_chat.id
     active_state[chat_id] = "breakdown"
     state_remaining[chat_id] = random.randint(STATE_MIN_LEN, STATE_MAX_LEN)
@@ -356,6 +394,11 @@ async def force_breakdown(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def force_drunk(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    sender = update.effective_user
+    sender_username = (sender.username or "").lower() if sender else ""
+    if sender_username != INGER_USERNAME.lower():
+        await update.message.reply_text("Не твоё дело.")
+        return
     chat_id = update.effective_chat.id
     active_state[chat_id] = "drunk"
     state_remaining[chat_id] = random.randint(STATE_MIN_LEN, STATE_MAX_LEN)
@@ -363,6 +406,11 @@ async def force_drunk(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def force_joke(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    sender = update.effective_user
+    sender_username = (sender.username or "").lower() if sender else ""
+    if sender_username != INGER_USERNAME.lower():
+        await update.message.reply_text("Не твоё дело.")
+        return
     chat_id = update.effective_chat.id
     active_state[chat_id] = "joke"
     state_remaining[chat_id] = 1
@@ -370,6 +418,11 @@ async def force_joke(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def force_normal(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    sender = update.effective_user
+    sender_username = (sender.username or "").lower() if sender else ""
+    if sender_username != INGER_USERNAME.lower():
+        await update.message.reply_text("Не твоё дело.")
+        return
     chat_id = update.effective_chat.id
     active_state[chat_id] = None
     state_remaining[chat_id] = 0
@@ -384,6 +437,7 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
     register_chat(update)
 
     sender = update.effective_user
+    sender_id = sender.id if sender else None
     sender_name = "Unknown"
     sender_username = ""
     if sender:
@@ -413,9 +467,10 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
     praise_inger_trigger = (
         is_group and is_stranger and is_inger_mentioned(user_text)
     )
+    moon_trigger = is_group and is_moon_mentioned(user_text)
 
     should_reply = True
-    if praise_inger_trigger:
+    if praise_inger_trigger or moon_trigger:
         should_reply = True
     elif is_group:
         bot_username = context.bot.username or ""
@@ -441,6 +496,19 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if not should_reply:
         return
+
+    protected_from_ignore = (
+        is_inger
+        or is_inger_mentioned(user_text)
+        or praise_inger_trigger
+    )
+    if (not protected_from_ignore) and random.random() < IGNORE_CHANCE:
+        if sender_id is not None:
+            ignored_users[chat_id].add(sender_id)
+        logging.info(f"Ignored message from {sender_id} in chat {chat_id}")
+        return
+
+    was_ignored = sender_id is not None and sender_id in ignored_users[chat_id]
 
     mention_inger = False
 
@@ -490,12 +558,14 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 is_stranger=is_stranger,
                 mention_inger=mention_inger,
                 praise_inger=praise_inger_trigger,
+                was_ignored=was_ignored,
             ),
         }
     ] + hist
 
     try:
-        resp = client.chat.completions.create(
+        resp = await asyncio.to_thread(
+            client.chat.completions.create,
             model=OPENAI_MODEL,
             messages=messages,
             temperature=1.05,
@@ -516,6 +586,9 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         if not is_stranger:
             last_joke[chat_id] = trigger_joke
+
+        if was_ignored and sender_id is not None:
+            ignored_users[chat_id].discard(sender_id)
 
         if praise_inger_trigger:
             await update.message.reply_text(
