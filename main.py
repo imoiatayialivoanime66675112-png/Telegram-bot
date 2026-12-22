@@ -1,5 +1,6 @@
 import os
 import re
+import io
 import json
 import time
 import base64
@@ -32,18 +33,16 @@ logging.basicConfig(
     format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
 )
 
-# --- КЛЮЧИ И НАСТРОЙКИ ---
-TELEGRAM_BOT_TOKEN = os.environ.get(
-    "TELEGRAM_BOT_TOKEN",
-    "9061353421:AAETfB2IQMXKylsg4_8bKK65i7QKI2ltess"
-)
-OPENAI_API_KEY = os.environ.get(
-    "OPENAI_API_KEY",
-    "inferway_live_c53a57d0ea2b9c09_sgvqoUvGdjrAjUkc7eOrDSDVJ7ZiDOiJ08C3bJbsp_4"
-)
+# --- КЛЮЧИ И НАСТРОЙКИ (только из Railway Variables) ---
+TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "")
 OPENAI_BASE_URL = os.environ.get("OPENAI_BASE_URL", "https://api.inferway.ai/v1")
 OPENAI_MODEL = os.environ.get("OPENAI_MODEL", "inferway/qwen3.8-27b-uncensored")
-INGER_CHAT_ID = os.environ.get("INGER_CHAT_ID", "8507285115")
+INGER_CHAT_ID = os.environ.get("INGER_CHAT_ID", "")
+
+WHISPER_BASE_URL = os.environ.get("WHISPER_BASE_URL", OPENAI_BASE_URL)
+WHISPER_API_KEY = os.environ.get("WHISPER_API_KEY", OPENAI_API_KEY)
+WHISPER_MODEL = os.environ.get("WHISPER_MODEL", "Systran/faster-whisper-small")
 
 MSK_PLUS_4 = timezone(timedelta(hours=7))
 INGER_USERNAME = "lNG3R"
@@ -100,7 +99,7 @@ FRAME_MAX_WIDTH = 1280
 # --- АУДИО ---
 AUDIO_MAX_BYTES = 12 * 1024 * 1024
 AUDIO_TARGET_FORMAT = "mp3"
-AUDIO_TARGET_SR = 22050
+AUDIO_TARGET_SR = 16000
 AUDIO_TARGET_CHANNELS = 1
 AUDIO_TARGET_BITRATE = "96k"
 AUDIO_EXTENSIONS = (".mp3", ".wav", ".ogg", ".m4a", ".flac", ".opus", ".aac")
@@ -198,9 +197,9 @@ MEDIA_DIRECT_ADDON = """
 К сообщению прикреплены кадры/фото. Ты их видишь. Если Ингер спрашивает «что на фото/гифке/видео», просит прочитать текст или решить уравнение — отвечай по существу, конкретно и без уворотов. Для такого ответа можно написать до 4–5 строк, это исключение из правила про 6–14 слов. Не говори, что фото/гифка потерялись, если кадры прикреплены.
 """
 
-AUDIO_DIRECT_ADDON = """
-ВНИМАНИЕ, ЕСТЬ АУДИО:
-К сообщению прикреплена аудиодорожка (голосовое, музыка, звук из видео). Ты её слышишь. Реагируй на то, что слышишь: содержание, настроение, жанр, слова, интонацию, ритм. Если Ингер просит что-то определить, описать или прокомментировать звук — делай конкретно и по существу, без уворотов. Для такого ответа можно написать до 4–5 строк, это исключение из правила про 6–14 слов. Не говори, что аудио не пришло или ты не слышишь — если аудио прикреплено, ты его слышишь.
+AUDIO_TRANSCRIPT_ADDON = """
+ВНИМАНИЕ, ЕСТЬ РАСШИФРОВКА АУДИО:
+В сообщении приведена текстовая расшифровка аудио (голосового, песни или звука из видео). Ты не слышишь звук напрямую, но знаешь, что было сказано или спето. Реагируй на содержание расшифровки по-своему, в характере: можешь подколоть, прокомментировать, высмеять, похвалить или уйти в абсурд. Если Ингер прямо просит что-то определить или прокомментировать — делай конкретно, по существу. Для такого ответа можно написать до 4–5 строк. Не говори, что не слышишь аудио — ты уже знаешь, что там.
 """
 
 STRANGER_PRIVATE_ADDON = """
@@ -336,7 +335,8 @@ GROUP_CHAT_ADDON = f"""
 Кодовое слово «дева» работает только от Ингера (@{INGER_USERNAME}). Если его напишет кто-то другой — не включай режим нежности.
 """
 
-client = OpenAI(api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL)
+client = OpenAI(api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL, timeout=120.0)
+whisper_client = OpenAI(api_key=WHISPER_API_KEY, base_url=WHISPER_BASE_URL, timeout=120.0)
 
 history = defaultdict(list)
 last_joke = defaultdict(bool)
@@ -687,12 +687,9 @@ def _messages_have_media(messages):
         c = m.get("content")
         if isinstance(c, list):
             for part in c:
-                if isinstance(part, dict) and part.get("type") in ("image_url", "video_url", "input_audio"):
+                if isinstance(part, dict) and part.get("type") in ("image_url", "video_url"):
                     return True
-    return False
-
-
-def _strip_media_from_messages(messages):
+    return Falsedef _strip_media_from_messages(messages):
     out = []
     for m in messages or []:
         mc = dict(m)
@@ -706,7 +703,7 @@ def _strip_media_from_messages(messages):
 
 
 MEDIA_ERR_KEYWORDS = ("image", "video", "media", "vision", "unsupported", "invalid",
-                      "base64", "payload", "content_type", "audio", "multimodal", "not support")
+                      "base64", "payload", "content_type", "multimodal", "not support")
 
 
 async def ask_ai_clean(messages, *, max_tokens=500, temperature=0.95, skip_arrival=False,
@@ -754,7 +751,7 @@ async def ask_ai_clean(messages, *, max_tokens=500, temperature=0.95, skip_arriv
     try:
         fix_messages = list(messages)
         media_hint = (
-            " Если выше есть картинка, кадры или аудио — обязательно отреагируй именно на то, что видишь/слышишь, "
+            " Если выше есть картинка, кадры или расшифровка аудио — обязательно отреагируй именно на то, что видишь/слышишь, "
             "без уворотов и без слов про то, что ты не видишь или не слышишь."
             if _messages_have_media(fix_messages) else ""
         )
@@ -809,21 +806,16 @@ def _read_frame_files(tmp_dir):
     return files
 
 
-def _extract_with_ffmpeg(ffmpeg_exe: str, src_path: str, tmp_dir: str, num_frames: int, max_width: int) -> list[bytes]:
+def _extract_with_ffmpeg(ffmpeg_exe: str, src_path: str, tmp_dir: str, num_frames: int, max_width: int) -> list:
     out_pattern = os.path.join(tmp_dir, "frame_%03d.jpg")
-
     attempts = [
         (f"fps=1,scale={max_width}:-1", str(num_frames)),
         (f"fps=2,scale={max_width}:-1", str(num_frames)),
         (f"scale={max_width}:-1", "1"),
     ]
-
     last_err = ""
     for vf, frames_arg in attempts:
-        cmd = [
-            ffmpeg_exe, "-y", "-i", src_path,
-            "-vf", vf, "-frames:v", frames_arg, out_pattern
-        ]
+        cmd = [ffmpeg_exe, "-y", "-i", src_path, "-vf", vf, "-frames:v", frames_arg, out_pattern]
         try:
             p = subprocess.run(cmd, capture_output=True, text=True, timeout=25)
             if p.returncode != 0:
@@ -833,13 +825,12 @@ def _extract_with_ffmpeg(ffmpeg_exe: str, src_path: str, tmp_dir: str, num_frame
                 return frames
         except Exception as e:
             last_err = str(e)
-
     if last_err:
         logging.warning(f"ffmpeg extract failed: {last_err!r}")
     return []
 
 
-def _extract_with_cv2(src_path: str, num_frames: int, max_width: int) -> list[bytes]:
+def _extract_with_cv2(src_path: str, num_frames: int, max_width: int) -> list:
     if cv2 is None:
         return []
     frames = []
@@ -877,22 +868,19 @@ def _extract_with_cv2(src_path: str, num_frames: int, max_width: int) -> list[by
     return frames
 
 
-def _extract_frames(video_bytes: bytes, suffix: str, num_frames: int, max_width: int) -> list[bytes]:
+def _extract_frames(video_bytes: bytes, suffix: str, num_frames: int, max_width: int) -> list:
     if not video_bytes:
         return []
-
     tmp_dir = tempfile.mkdtemp(prefix="tgvid_")
     src_path = os.path.join(tmp_dir, "input" + (suffix or ".mp4"))
-
     try:
         with open(src_path, "wb") as f:
             f.write(video_bytes)
     except Exception:
         logging.exception("temp video write error")
+        _cleanup_dir(tmp_dir)
         return []
-
     frames = []
-
     try:
         ffmpeg_exe = None
         if imageio_ffmpeg is not None:
@@ -900,19 +888,12 @@ def _extract_frames(video_bytes: bytes, suffix: str, num_frames: int, max_width:
                 ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
             except Exception:
                 logging.exception("imageio_ffmpeg get_ffmpeg_exe error")
-
         if ffmpeg_exe:
-            logging.info(f"Extracting frames via imageio_ffmpeg: {ffmpeg_exe}")
             frames = _extract_with_ffmpeg(ffmpeg_exe, src_path, tmp_dir, num_frames, max_width)
-
         if not frames and cv2 is not None:
-            logging.info("Extracting frames via cv2")
             frames = _extract_with_cv2(src_path, num_frames, max_width)
-
         if not frames:
-            logging.info("Extracting frames via system ffmpeg")
             frames = _extract_with_ffmpeg("ffmpeg", src_path, tmp_dir, num_frames, max_width)
-
         return frames
     finally:
         _cleanup_dir(tmp_dir)
@@ -945,7 +926,7 @@ def _run_ffmpeg_audio(src_path: str, out_path: str, has_video: bool) -> bool:
         return False
 
 
-def _extract_audio_from_video(video_bytes: bytes, suffix: str = ".mp4") -> bytes | None:
+def _extract_audio_from_video(video_bytes: bytes, suffix: str = ".mp4"):
     if not video_bytes or imageio_ffmpeg is None:
         return None
     tmp_dir = tempfile.mkdtemp(prefix="tgaud_")
@@ -964,7 +945,7 @@ def _extract_audio_from_video(video_bytes: bytes, suffix: str = ".mp4") -> bytes
     return None
 
 
-def _normalize_audio_to_mp3(audio_bytes: bytes, suffix: str = ".bin") -> bytes | None:
+def _normalize_audio_to_mp3(audio_bytes: bytes, suffix: str = ".bin"):
     if not audio_bytes or imageio_ffmpeg is None:
         return None
     tmp_dir = tempfile.mkdtemp(prefix="tgvoice_")
@@ -981,6 +962,27 @@ def _normalize_audio_to_mp3(audio_bytes: bytes, suffix: str = ".bin") -> bytes |
     finally:
         _cleanup_dir(tmp_dir)
     return None
+
+
+async def _transcribe_audio(audio_bytes: bytes):
+    """Отправляет mp3 в Speaches (OpenAI-compatible Whisper). Возвращает текст или None."""
+    if not audio_bytes:
+        return None
+    try:
+        resp = await asyncio.to_thread(
+            whisper_client.audio.transcriptions.create,
+            model=WHISPER_MODEL,
+            file=("audio.mp3", audio_bytes, "audio/mpeg"),
+        )
+        text = (getattr(resp, "text", None) or "").strip()
+        if text:
+            logging.info(f"WHISPER OK ({len(text)} chars): {text[:200]!r}")
+            return text
+        logging.info("WHISPER returned empty text")
+        return None
+    except Exception as e:
+        logging.exception(f"whisper transcribe error: {e}")
+        return None
 
 
 async def download_and_prepare_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1036,7 +1038,6 @@ async def download_and_prepare_media(update: Update, context: ContextTypes.DEFAU
         if file_size and file_size > limit:
             logging.warning(f"Media too big ({media_type}): {file_size} > {limit}")
             return None
-
         file = await context.bot.get_file(media.file_id)
         data = bytes(await file.download_as_bytearray())
 
@@ -1048,7 +1049,7 @@ async def download_and_prepare_media(update: Update, context: ContextTypes.DEFAU
             return {
                 "images": [{"type": "image", "mime": "image/jpeg",
                             "b64": base64.b64encode(data).decode("utf-8")}],
-                "audio": None,
+                "audio_text": None,
             }
 
         if media_type == "sticker":
@@ -1062,12 +1063,12 @@ async def download_and_prepare_media(update: Update, context: ContextTypes.DEFAU
                 return {
                     "images": [{"type": "image", "mime": "image/jpeg",
                                 "b64": base64.b64encode(frames[0]).decode("utf-8")}],
-                    "audio": None,
+                    "audio_text": None,
                 }
             return {
                 "images": [{"type": "image", "mime": "image/webp",
                             "b64": base64.b64encode(data).decode("utf-8")}],
-                "audio": None,
+                "audio_text": None,
             }
 
         if media_type == "gif":
@@ -1075,29 +1076,29 @@ async def download_and_prepare_media(update: Update, context: ContextTypes.DEFAU
             if not frames:
                 frames = await asyncio.to_thread(_extract_frames, data, suffix, 1, FRAME_MAX_WIDTH)
             audio = await asyncio.to_thread(_extract_audio_from_video, data, suffix)
-            if audio and len(audio) > AUDIO_MAX_BYTES:
-                logging.warning(f"gif audio too big: {len(audio)}")
-                audio = None
-            if not frames and not audio:
+            audio_text = None
+            if audio and len(audio) <= AUDIO_MAX_BYTES:
+                audio_text = await _transcribe_audio(audio)
+            if not frames and not audio_text:
                 return None
             return {
                 "images": [{"type": "image", "mime": "image/jpeg",
                             "b64": base64.b64encode(f).decode("utf-8")} for f in frames],
-                "audio": audio,
+                "audio_text": audio_text,
             }
 
         if media_type == "video":
             frames = await asyncio.to_thread(_extract_frames, data, suffix, VIDEO_FRAME_COUNT, FRAME_MAX_WIDTH)
             audio = await asyncio.to_thread(_extract_audio_from_video, data, suffix)
-            if audio and len(audio) > AUDIO_MAX_BYTES:
-                logging.warning(f"video audio too big: {len(audio)}")
-                audio = None
-            if not frames and not audio:
+            audio_text = None
+            if audio and len(audio) <= AUDIO_MAX_BYTES:
+                audio_text = await _transcribe_audio(audio)
+            if not frames and not audio_text:
                 return None
             return {
                 "images": [{"type": "image", "mime": "image/jpeg",
                             "b64": base64.b64encode(f).decode("utf-8")} for f in frames],
-                "audio": audio,
+                "audio_text": audio_text,
             }
 
         if media_type == "audio":
@@ -1108,7 +1109,11 @@ async def download_and_prepare_media(update: Update, context: ContextTypes.DEFAU
             if len(mp3) > AUDIO_MAX_BYTES:
                 logging.warning(f"audio after re-encode too big: {len(mp3)}")
                 return None
-            return {"images": [], "audio": mp3}
+            audio_text = await _transcribe_audio(mp3)
+            if not audio_text:
+                logging.info("audio transcription empty, returning as no-audio")
+                return None
+            return {"images": [], "audio_text": audio_text}
 
     except Exception:
         logging.exception("download_and_prepare_media error")
@@ -1128,14 +1133,12 @@ def _build_pending_block(pending, is_group):
 async def _send_answer_parts(bot, chat_id, answer, is_cnc, skip_arrival, reply_to_id=None, burst_mode=False):
     if not answer:
         return
-
     if burst_mode and not is_cnc:
         parts = [p.strip() for p in answer.split("|||") if p.strip()]
         if len(parts) <= 1:
             parts = [answer]
     else:
         parts = [answer]
-
     for i, part in enumerate(parts):
         cleaned = clean_answer(part, skip_arrival=skip_arrival)
         if not cleaned:
@@ -1184,16 +1187,20 @@ async def _respond(context, chat_id, pending, flags, is_inger, is_group, from_bu
     media_items = [m.get("media_data") for m in pending if m.get("media_data")]
     media_items = [
         m for m in media_items
-        if isinstance(m, dict) and (m.get("images") or m.get("audio"))
+        if isinstance(m, dict) and (m.get("images") or m.get("audio_text"))
     ]
     has_media_now = bool(media_items)
-    has_audio_now = any(m.get("audio") for m in media_items)
+    has_audio_text = any(m.get("audio_text") for m in media_items)
     has_images_now = any(m.get("images") for m in media_items)
 
     if has_images_now:
         prompt += MEDIA_DIRECT_ADDON
-    if has_audio_now:
-        prompt += AUDIO_DIRECT_ADDON
+    if has_audio_text:
+        prompt += AUDIO_TRANSCRIPT_ADDON
+        transcripts = [m["audio_text"] for m in media_items if m.get("audio_text")]
+        if transcripts:
+            joined = "\n---\n".join(transcripts)
+            user_block = f"{user_block}\n\n[Расшифровка аудио]:\n{joined}"
 
     burst_mode = (
         not cnc
@@ -1208,23 +1215,13 @@ async def _respond(context, chat_id, pending, flags, is_inger, is_group, from_bu
     if burst_mode:
         prompt += BURST_ADDON
 
-    if media_items:
+    if media_items and has_images_now:
         current_content = [{"type": "text", "text": user_block}]
         for m in media_items:
             for frame in (m.get("images") or []):
                 current_content.append({
                     "type": "image_url",
                     "image_url": {"url": f"data:{frame['mime']};base64,{frame['b64']}"}
-                })
-            audio = m.get("audio")
-            if audio:
-                b64_audio = base64.b64encode(audio).decode("utf-8")
-                current_content.append({
-                    "type": "input_audio",
-                    "input_audio": {
-                        "data": b64_audio,
-                        "format": AUDIO_TARGET_FORMAT
-                    }
                 })
     else:
         current_content = user_block
@@ -1243,7 +1240,7 @@ async def _respond(context, chat_id, pending, flags, is_inger, is_group, from_bu
         max_tok = 900
     elif has_images_now:
         max_tok = 1200
-    elif has_audio_now:
+    elif has_audio_text:
         max_tok = 900
     elif burst_mode:
         max_tok = 450
@@ -1302,10 +1299,7 @@ async def _respond(context, chat_id, pending, flags, is_inger, is_group, from_bu
         last_bot_time[chat_id] = time.time()
         _cancel_task(reminder_tasks, chat_id)
         delay = random.uniform(USER_IGNORE_REMINDER_MIN, USER_IGNORE_REMINDER_MAX)
-        reminder_tasks[chat_id] = asyncio.create_task(_user_ignore_wait(context, chat_id, delay))
-
-
-async def _debounce_wait(context, chat_id, delay):
+        reminder_tasks[chat_id] = asyncio.create_task(_user_ignore_wait(context, chat_id, delay))async def _debounce_wait(context, chat_id, delay):
     try:
         await asyncio.sleep(delay)
     except asyncio.CancelledError:
@@ -1476,10 +1470,7 @@ async def _do_initiative_followup_1(app, chat_id):
     try:
         answer = await ask_ai_clean(
             [{"role": "system", "content": prompt}],
-            max_tokens=150,
-            temperature=0.95,
-            skip_arrival=True,
-            is_inger=True,
+            max_tokens=150, temperature=0.95, skip_arrival=True, is_inger=True,
         )
         if not answer:
             return
@@ -1520,10 +1511,7 @@ async def _do_initiative_followup_2(app, chat_id):
     try:
         answer = await ask_ai_clean(
             [{"role": "system", "content": prompt}],
-            max_tokens=150,
-            temperature=0.95,
-            skip_arrival=True,
-            is_inger=True,
+            max_tokens=150, temperature=0.95, skip_arrival=True, is_inger=True,
         )
         if not answer:
             return
@@ -1554,9 +1542,7 @@ async def maybe_send_ping(app):
     try:
         answer = await ask_ai_clean(
             [{"role": "system", "content": prompt}],
-            max_tokens=300,
-            temperature=0.95,
-            is_inger=is_inger,
+            max_tokens=300, temperature=0.95, is_inger=is_inger,
         )
         if not answer:
             return
@@ -2105,7 +2091,7 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 logging.info(
                     f"Чат {chat_id}: медиа подготовлено, "
                     f"images={len(media_data.get('images') or [])}, "
-                    f"audio={'yes' if media_data.get('audio') else 'no'}"
+                    f"audio_text={'yes' if media_data.get('audio_text') else 'no'}"
                 )
             else:
                 logging.info(f"Чат {chat_id}: медиа не подготовлено")
