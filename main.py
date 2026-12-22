@@ -1301,7 +1301,9 @@ async def _respond(context, chat_id, pending, flags, is_inger, is_group, from_bu
         last_bot_time[chat_id] = time.time()
         _cancel_task(reminder_tasks, chat_id)
         delay = random.uniform(USER_IGNORE_REMINDER_MIN, USER_IGNORE_REMINDER_MAX)
-        reminder_tasks[chat_id] = asyncio.create_task(_user_ignore_wait(context, chat_id, delay))async def _debounce_wait(context, chat_id, delay):
+            reminder_tasks[chat_id] = asyncio.create_task(_user_ignore_wait(context, chat_id, delay))
+        
+        async def _debounce_wait(context, chat_id, delay):
     try:
         await asyncio.sleep(delay)
     except asyncio.CancelledError:
