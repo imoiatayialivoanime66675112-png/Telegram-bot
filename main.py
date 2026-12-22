@@ -1,6 +1,5 @@
 import os
 import re
-import io
 import json
 import time
 import base64
@@ -98,7 +97,6 @@ FRAME_MAX_WIDTH = 1280
 
 # --- АУДИО ---
 AUDIO_MAX_BYTES = 12 * 1024 * 1024
-AUDIO_TARGET_FORMAT = "mp3"
 AUDIO_TARGET_SR = 16000
 AUDIO_TARGET_CHANNELS = 1
 AUDIO_TARGET_BITRATE = "96k"
@@ -690,9 +688,10 @@ def _messages_have_media(messages):
                 if isinstance(part, dict) and part.get("type") in ("image_url", "video_url"):
                     return True
     return False
-    
-    def _strip_media_from_messages(messages):
-        out = []
+
+
+def _strip_media_from_messages(messages):
+    out = []
     for m in messages or []:
         mc = dict(m)
         c = mc.get("content")
@@ -967,7 +966,6 @@ def _normalize_audio_to_mp3(audio_bytes: bytes, suffix: str = ".bin"):
 
 
 async def _transcribe_audio(audio_bytes: bytes):
-    """Отправляет mp3 в Speaches (OpenAI-compatible Whisper). Возвращает текст или None."""
     if not audio_bytes:
         return None
     try:
@@ -1301,9 +1299,10 @@ async def _respond(context, chat_id, pending, flags, is_inger, is_group, from_bu
         last_bot_time[chat_id] = time.time()
         _cancel_task(reminder_tasks, chat_id)
         delay = random.uniform(USER_IGNORE_REMINDER_MIN, USER_IGNORE_REMINDER_MAX)
-            reminder_tasks[chat_id] = asyncio.create_task(_user_ignore_wait(context, chat_id, delay))
-        
-        async def _debounce_wait(context, chat_id, delay):
+        reminder_tasks[chat_id] = asyncio.create_task(_user_ignore_wait(context, chat_id, delay))
+
+
+async def _debounce_wait(context, chat_id, delay):
     try:
         await asyncio.sleep(delay)
     except asyncio.CancelledError:
