@@ -692,7 +692,7 @@ def _messages_have_media(messages):
     return False
     
     def _strip_media_from_messages(messages):
-    out = []
+        out = []
     for m in messages or []:
         mc = dict(m)
         c = mc.get("content")
