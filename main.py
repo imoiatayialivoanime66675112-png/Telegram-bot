@@ -22,12 +22,18 @@ logging.basicConfig(
     format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
 )
 
-# --- КЛЮЧИ И НАСТРОЙКИ (из Railway Variables) ---
-TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
-OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "")
-OPENAI_BASE_URL = os.environ.get("OPENAI_BASE_URL", "https://gen.pollinations.ai/v1")
-OPENAI_MODEL = os.environ.get("OPENAI_MODEL", "mistralai/mistral-5-flash")
-INGER_CHAT_ID = os.environ.get("INGER_CHAT_ID", "")
+# --- КЛЮЧИ И НАСТРОЙКИ ---
+TELEGRAM_BOT_TOKEN = os.environ.get(
+    "TELEGRAM_BOT_TOKEN",
+    "9061353421:AAETfB2IQMXKylsg4_8bKK65i7QKI2ltess"
+)
+OPENAI_API_KEY = os.environ.get(
+    "OPENAI_API_KEY",
+    "inferway_live_c53a57d0ea2b9c09_sgvqoUvGdjrAjUkc7eOrDSDVJ7ZiDOiJ08C3bJbsp_4"
+)
+OPENAI_BASE_URL = os.environ.get("OPENAI_BASE_URL", "https://api.inferway.ai/v1")
+OPENAI_MODEL = os.environ.get("OPENAI_MODEL", "inferway/qwen3.8-27b-uncensored")
+INGER_CHAT_ID = os.environ.get("INGER_CHAT_ID", "8507285115")
 
 MSK_PLUS_4 = timezone(timedelta(hours=7))
 INGER_USERNAME = "lNG3R"
@@ -54,23 +60,30 @@ ACTIVITY_WINDOW_DAYS = 30
 PROPOSAL_COOLDOWN_DAYS = 30
 PING_CHECK_INTERVAL = 1200
 PING_CHANCE = 0.08
-QUIET_HOURS = range(3, 6)
 KNOWN_CHATS_FILE = "chats.json"
-DEBOUNCE_MIN = 3.5
-DEBOUNCE_MAX = 8.5
+
+# --- НОЧНАЯ РУЛЕТКА (4:00–7:00 по МСК+4, шанс 50/50 каждый день) ---
+NIGHT_SLEEP_HOURS = range(4, 7)
+NIGHT_SLEEP_CHANCE = 0.5
+
+# --- БЫСТРАЯ ЗАДЕРЖКА ОТВЕТА ---
+DEBOUNCE_MIN = 0.8
+DEBOUNCE_MAX = 2.0
 
 # --- BURST: серия коротких сообщений подряд ---
 BURST_CHANCE = 0.25
-BURST_DELAY_MIN = 1.5
-BURST_DELAY_MAX = 4.0
+BURST_DELAY_MIN = 0.5
+BURST_DELAY_MAX = 1.2
 
 # --- FOLLOWUP после инициативных сообщений ---
 INITIATIVE_FOLLOWUP_1_DELAY = 180
 INITIATIVE_FOLLOWUP_2_DELAY = 900
 
+# --- BUSY-РЕЖИМ (уменьшено: 1–5 минут) ---
 BUSY_CHANCE_INGER = 0.12
-BUSY_DURATION_MIN = 150
-BUSY_DURATION_MAX = 1500
+BUSY_DURATION_MIN = 60
+BUSY_DURATION_MAX = 300
+
 USER_IGNORE_REMINDER_MIN = 900
 USER_IGNORE_REMINDER_MAX = 2100
 USER_IGNORE_FOLLOWUP_CHANCE = 0.75
@@ -329,8 +342,25 @@ last_user_time = defaultdict(float)
 last_bot_time = defaultdict(float)
 awaiting_user = defaultdict(bool)
 
+night_sleep_date = None
+night_sleep_today = False
+
 MAX_HISTORY = 24
 MAX_USER_MESSAGE_LEN = 4000
+
+
+def is_sleeping_now() -> bool:
+    """Ночная рулетка 50/50 раз в сутки (04:00–06:59 МСК+4)."""
+    global night_sleep_date, night_sleep_today
+    now = datetime.now(MSK_PLUS_4)
+    if now.hour in NIGHT_SLEEP_HOURS:
+        today = now.strftime("%Y-%m-%d")
+        if night_sleep_date != today:
+            night_sleep_date = today
+            night_sleep_today = (random.random() < NIGHT_SLEEP_CHANCE)
+            logging.info(f"Night sleep roll for {today}: sleeping={night_sleep_today}")
+        return night_sleep_today
+    return False
 
 
 def is_inger_username(username: str) -> bool:
@@ -580,8 +610,21 @@ def strip_arrival_phrases(text: str) -> str:
     return " ".join(p for p in parts if not any(m in p.lower() for m in ARRIVAL_MARKERS)).strip()
 
 
-def clean_answer(text: str, skip_arrival=False, preserve_newlines=False) -> str:
-    text = (text or "").strip().replace("|||", " ")
+def clean_answer(text: str, skip_arrival=False, preserve_newlines=False, keep_burst=False) -> str:
+    text = (text or "").strip()
+
+    if keep_burst and "|||" in text:
+        parts = [p.strip() for p in text.split("|||") if p.strip()]
+        cleaned_parts = []
+        for p in parts[:4]:
+            cp = clean_answer(p, skip_arrival=skip_arrival, preserve_newlines=preserve_newlines, keep_burst=False)
+            if cp:
+                cleaned_parts.append(cp)
+        if len(cleaned_parts) > 1:
+            return " ||| ".join(cleaned_parts)
+        return cleaned_parts[0] if cleaned_parts else ""
+
+    text = text.replace("|||", " ")
     text = re.sub(r"@?(lng3r|ing3r|inger)", "Ингер", text, flags=re.IGNORECASE)
     text = re.sub(r"(?i)\bredo\b", "Редо", text)
     text = re.sub(r"(?i)\bundo\b", "Ундо", text)
@@ -639,7 +682,7 @@ MEDIA_ERR_KEYWORDS = ("image", "video", "media", "vision", "unsupported", "inval
 
 
 async def ask_ai_clean(messages, *, max_tokens=500, temperature=0.95, skip_arrival=False,
-                       preserve_newlines=False, is_inger=True):
+                       preserve_newlines=False, is_inger=True, keep_burst=False):
     last_error = None
     has_media = _messages_have_media(messages)
 
@@ -667,7 +710,7 @@ async def ask_ai_clean(messages, *, max_tokens=500, temperature=0.95, skip_arriv
             raw = (resp.choices[0].message.content or "").strip()
             if not raw:
                 continue
-            cleaned = clean_answer(raw, skip_arrival=skip_arrival, preserve_newlines=preserve_newlines)
+            cleaned = clean_answer(raw, skip_arrival=skip_arrival, preserve_newlines=preserve_newlines, keep_burst=keep_burst)
             if cleaned:
                 return cleaned
         except Exception as e:
@@ -697,7 +740,7 @@ async def ask_ai_clean(messages, *, max_tokens=500, temperature=0.95, skip_arriv
             max_tokens=max_tokens,
         )
         raw = (resp.choices[0].message.content or "").strip()
-        cleaned = clean_answer(raw, skip_arrival=skip_arrival, preserve_newlines=preserve_newlines)
+        cleaned = clean_answer(raw, skip_arrival=skip_arrival, preserve_newlines=preserve_newlines, keep_burst=keep_burst)
         if cleaned:
             return cleaned
     except Exception:
@@ -868,6 +911,10 @@ async def _send_answer_parts(bot, chat_id, answer, is_cnc, skip_arrival, reply_t
 
 
 async def _respond(context, chat_id, pending, flags, is_inger, is_group, from_busy=False):
+    if is_sleeping_now():
+        logging.info(f"Chat {chat_id}: bot is sleeping, skip response")
+        return
+
     is_stranger = not is_inger
     prompt = full_prompt(
         with_breakdown=flags.get("breakdown", False),
@@ -941,6 +988,7 @@ async def _respond(context, chat_id, pending, flags, is_inger, is_group, from_bu
         skip_arrival=skip_arrival,
         preserve_newlines=preserve_nl,
         is_inger=is_inger,
+        keep_burst=burst_mode,
     )
     if not answer:
         answer = "Чё?"
@@ -1001,6 +1049,11 @@ async def _debounce_wait(context, chat_id, delay):
 
 
 async def _debounce_fire(context, chat_id):
+    if is_sleeping_now():
+        pending_msgs[chat_id] = []
+        logging.info(f"Chat {chat_id}: sleeping, dropping pending")
+        return
+
     if busy_active.get(chat_id):
         return
     pending = pending_msgs.pop(chat_id, [])
@@ -1020,6 +1073,7 @@ async def _debounce_fire(context, chat_id):
         _cancel_task(busy_tasks, chat_id)
         busy_tasks[chat_id] = asyncio.create_task(_busy_return_wait(context, chat_id, delay))
         pending_msgs[chat_id] = pending + list(pending_msgs.get(chat_id, []))
+        logging.info(f"Bot is busy in chat {chat_id}, returns in ~{int(delay)}s")
         return
 
     sender_id = last.get("sender_id")
@@ -1047,6 +1101,12 @@ async def _busy_return_wait(context, chat_id, delay):
 async def _busy_return(context, chat_id):
     meta = busy_active.get(chat_id) or {"is_inger": True, "is_group": False, "flags": {}}
     busy_active[chat_id] = None
+
+    if is_sleeping_now():
+        pending_msgs.pop(chat_id, None)
+        logging.info(f"Chat {chat_id}: busy return skipped (sleeping)")
+        return
+
     pending = pending_msgs.pop(chat_id, [])
     if pending:
         last = pending[-1]
@@ -1089,6 +1149,9 @@ async def _user_ignore_wait(context, chat_id, delay):
 
 
 async def _user_ignore_check(context, chat_id):
+    if is_sleeping_now():
+        awaiting_user[chat_id] = False
+        return
     if not awaiting_user.get(chat_id):
         return
     if last_user_time.get(chat_id, 0) > last_bot_time.get(chat_id, 0):
@@ -1130,6 +1193,9 @@ async def _initiative_followup_1(app, chat_id):
 
 
 async def _do_initiative_followup_1(app, chat_id):
+    if is_sleeping_now():
+        initiative_followup_stage[chat_id] = 0
+        return
     if initiative_followup_stage.get(chat_id) != 1:
         return
     if last_user_time.get(chat_id, 0) > initiative_last_sent.get(chat_id, 0):
@@ -1154,7 +1220,6 @@ async def _do_initiative_followup_1(app, chat_id):
         initiative_followup_tasks[chat_id] = asyncio.create_task(
             _initiative_followup_2(app, chat_id)
         )
-        logging.info(f"Init followup 1 sent to {chat_id}, followup 2 in {INITIATIVE_FOLLOWUP_2_DELAY}s")
     except Exception:
         logging.exception("initiative followup 1 send error")
 
@@ -1172,6 +1237,9 @@ async def _initiative_followup_2(app, chat_id):
 
 
 async def _do_initiative_followup_2(app, chat_id):
+    if is_sleeping_now():
+        initiative_followup_stage[chat_id] = 0
+        return
     if initiative_followup_stage.get(chat_id) != 2:
         return
     if last_user_time.get(chat_id, 0) > initiative_last_sent.get(chat_id, 0):
@@ -1192,14 +1260,12 @@ async def _do_initiative_followup_2(app, chat_id):
         await app.bot.send_message(chat_id=chat_id, text=answer)
         history[chat_id].append({"role": "assistant", "content": answer})
         initiative_followup_stage[chat_id] = 0
-        logging.info(f"Init followup 2 sent to {chat_id}, sequence done")
     except Exception:
         logging.exception("initiative followup 2 send error")
 
 
 async def maybe_send_ping(app):
-    now = datetime.now(MSK_PLUS_4)
-    if now.hour in QUIET_HOURS:
+    if is_sleeping_now():
         return
     if not known_chats or random.random() > PING_CHANCE:
         return
@@ -1488,6 +1554,12 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
     is_private = chat_type == "private"
     register_chat(update)
 
+    # --- НОЧНАЯ РУЛЕТКА: если сегодня "спит", молчим полностью ---
+    if is_sleeping_now():
+        logging.info(f"Chat {chat_id}: sleeping tonight, ignoring message")
+        _cancel_task(debounce_tasks, chat_id)
+        return
+
     sender = update.effective_user
     sender_id = sender.id if sender else None
     sender_name = "Unknown"
@@ -1772,9 +1844,9 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 def main():
     if not TELEGRAM_BOT_TOKEN:
-        raise SystemExit("ОШИБКА: TELEGRAM_BOT_TOKEN не задан в Railway Variables")
+        raise SystemExit("ОШИБКА: TELEGRAM_BOT_TOKEN не задан")
     if not OPENAI_API_KEY:
-        raise SystemExit("ОШИБКА: OPENAI_API_KEY не задан в Railway Variables")
+        raise SystemExit("ОШИБКА: OPENAI_API_KEY не задан")
     logging.info(f"Старт: model={OPENAI_MODEL} base_url={OPENAI_BASE_URL}")
     app = Application.builder().token(TELEGRAM_BOT_TOKEN).post_init(post_init).build()
     app.add_handler(CommandHandler("start", start))
