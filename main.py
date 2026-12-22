@@ -992,6 +992,42 @@ async def _transcribe_audio(audio_bytes: bytes):
         return None
 
 
+async def _ensure_whisper_model():
+    if not WHISPER_BASE_URL or not WHISPER_MODEL:
+        logging.warning("WHISPER_BASE_URL / WHISPER_MODEL не заданы, пропускаю проверку модели")
+        return
+    try:
+        models = await asyncio.to_thread(whisper_client.models.list)
+        ids = []
+        for m in getattr(models, "data", []) or []:
+            mid = getattr(m, "id", None)
+            if mid:
+                ids.append(mid)
+        logging.info(f"WHISPER models available: {ids}")
+        if WHISPER_MODEL in ids:
+            logging.info(f"WHISPER MODEL READY: {WHISPER_MODEL}")
+            return
+        logging.info(f"WHISPER MODEL DOWNLOAD STARTED: {WHISPER_MODEL}")
+        try:
+            await asyncio.to_thread(
+                whisper_client.models.retrieve,
+                WHISPER_MODEL,
+            )
+        except Exception:
+            pass
+        try:
+            import httpx
+            url = WHISPER_BASE_URL.rstrip("/") + "/models/" + WHISPER_MODEL.replace("/", "%2F")
+            headers = {"Authorization": f"Bearer {WHISPER_API_KEY}"}
+            async with httpx.AsyncClient(timeout=600.0) as hc:
+                r = await hc.post(url, headers=headers)
+                logging.info(f"WHISPER MODEL DOWNLOAD POST -> {r.status_code} {r.text[:300]!r}")
+        except Exception:
+            logging.exception("WHISPER MODEL DOWNLOAD POST error")
+    except Exception:
+        logging.exception("WHISPER model check error")
+
+
 async def download_and_prepare_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
     msg = update.message
     media = None
@@ -1540,8 +1576,6 @@ async def maybe_send_ping(app):
     chat_id, info = random.choice(list(known_chats.items()))
     if chat_id in ignored_forever or hate_remaining.get(chat_id, 0) > 0:
         return
-    if force_awake_chat.get(chat_id):
-        pass
     is_inger = bool(info.get("is_inger"))
     if is_inger:
         prompt = full_prompt(with_gentle=gentle_mode[chat_id]) + INITIATIVE_INGER_ADDON
@@ -1591,6 +1625,7 @@ async def scheduler_loop(app):
 async def post_init(app):
     load_chats()
     asyncio.create_task(scheduler_loop(app))
+    asyncio.create_task(_ensure_whisper_model())
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
