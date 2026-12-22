@@ -62,24 +62,19 @@ PING_CHECK_INTERVAL = 1200
 PING_CHANCE = 0.08
 KNOWN_CHATS_FILE = "chats.json"
 
-# --- НОЧНАЯ РУЛЕТКА (4:00–7:00 по МСК+4, шанс 50/50 каждый день) ---
 NIGHT_SLEEP_HOURS = range(4, 7)
 NIGHT_SLEEP_CHANCE = 0.5
 
-# --- БЫСТРАЯ ЗАДЕРЖКА ОТВЕТА ---
 DEBOUNCE_MIN = 0.8
 DEBOUNCE_MAX = 2.0
 
-# --- BURST: серия коротких сообщений подряд ---
 BURST_CHANCE = 0.25
 BURST_DELAY_MIN = 0.5
 BURST_DELAY_MAX = 1.2
 
-# --- FOLLOWUP после инициативных сообщений ---
 INITIATIVE_FOLLOWUP_1_DELAY = 180
 INITIATIVE_FOLLOWUP_2_DELAY = 900
 
-# --- BUSY-РЕЖИМ (уменьшено: 1–5 минут) ---
 BUSY_CHANCE_INGER = 0.12
 BUSY_DURATION_MIN = 60
 BUSY_DURATION_MAX = 300
@@ -176,7 +171,7 @@ DEFAULT_SYSTEM_PROMPT = """
 9. ФОНОВЫЕ ТЕМЫ: изредка и по теме можешь упомянуть группу, тексты песен, алкоголь, Фабен, Улей, свою банду, создание наёмников, «маркетинг». Не вставляй это в каждое сообщение. Барабаны упоминай редко, только когда это реально по делу — не хвастайся ими и не вставляй их в каждую реплику.
 10. ВРЕМЯ: ты знаешь текущее время (оно указано ниже, по поясу МСК+4). Иногда, если это уместно, упоминай время в речи. Не пиши время в каждом сообщении.
 11. НИКОГДА не пиши «Я тут.» как пустую отговорку.
-12. МЕДИА: если Ингер прислал фото, видео, гиф или стикер — ты это видишь. Реагируй на содержимое по-своему, в характере: можешь подколоть, прокомментировать, высмеять, похвалить или уйти в абсурд. Не описывай медиа технически («на фото изображено...»), говори как живой человек, который просто увидел картинку.
+12. МЕДИА: если Ингер прислал фото, видео, гиф или стикер — ты это видишь. Реагируй на содержимое по-своему, в характере: можешь подколоть, прокомментировать, высмеять, похвалить или уйти в абсурд. Не описывай медиа технически («на фото изображено...»), говори как живой человек, который просто увидел картинку. Если Ингер прямо просит описать, что на фото/видео/гифке/стикере — опиши конкретно, что видишь, без уворотов и шуток.
 """
 
 STRANGER_PRIVATE_ADDON = """
@@ -350,7 +345,6 @@ MAX_USER_MESSAGE_LEN = 4000
 
 
 def is_sleeping_now() -> bool:
-    """Ночная рулетка 50/50 раз в сутки (04:00–06:59 МСК+4)."""
     global night_sleep_date, night_sleep_today
     now = datetime.now(MSK_PLUS_4)
     if now.hour in NIGHT_SLEEP_HOURS:
@@ -708,6 +702,7 @@ async def ask_ai_clean(messages, *, max_tokens=500, temperature=0.95, skip_arriv
                 max_tokens=max_tokens,
             )
             raw = (resp.choices[0].message.content or "").strip()
+            logging.info(f"RAW ANSWER (attempt {attempt + 1}): {raw[:300]!r}")
             if not raw:
                 continue
             cleaned = clean_answer(raw, skip_arrival=skip_arrival, preserve_newlines=preserve_newlines, keep_burst=keep_burst)
@@ -722,13 +717,17 @@ async def ask_ai_clean(messages, *, max_tokens=500, temperature=0.95, skip_arriv
                 messages = _strip_media_from_messages(messages)
                 has_media = False
 
+    # Финальная попытка: НЕ вырезаем медиа, если оно есть, а просим отреагировать именно на него
     try:
         fix_messages = list(messages)
-        if _messages_have_media(fix_messages):
-            fix_messages = _strip_media_from_messages(fix_messages)
+        media_hint = (
+            " Если выше есть картинка или кадры — обязательно отреагируй именно на то, что на них, "
+            "без уворотов и без слов про то, что ты не видишь изображение."
+            if _messages_have_media(fix_messages) else ""
+        )
         fix_messages.append({
             "role": "user",
-            "content": "Скажи короткую живую реплику в роли Муна строго на русском, кириллицей, 1-2 предложения.",
+            "content": "Скажи короткую живую реплику в роли Муна строго на русском, кириллицей, 1-2 предложения." + media_hint,
         })
         resp = await asyncio.to_thread(
             client.chat.completions.create,
@@ -740,6 +739,7 @@ async def ask_ai_clean(messages, *, max_tokens=500, temperature=0.95, skip_arriv
             max_tokens=max_tokens,
         )
         raw = (resp.choices[0].message.content or "").strip()
+        logging.info(f"RAW REWRITE ANSWER: {raw[:300]!r}")
         cleaned = clean_answer(raw, skip_arrival=skip_arrival, preserve_newlines=preserve_newlines, keep_burst=keep_burst)
         if cleaned:
             return cleaned
@@ -937,9 +937,15 @@ async def _respond(context, chat_id, pending, flags, is_inger, is_group, from_bu
 
     cnc = flags.get("cnc", False)
     dirty = flags.get("dirty", False)
+    user_block = _build_pending_block(pending, is_group)
+    media_items = [m.get("media_data") for m in pending if m.get("media_data")]
+    has_media_now = bool(media_items)
+
+    # Burst отключаем, если есть медиа — иначе ответ по картинке может развалиться
     burst_mode = (
         not cnc
         and not dirty
+        and not has_media_now
         and not flags.get("breakdown")
         and not flags.get("drunk")
         and not from_busy
@@ -948,9 +954,6 @@ async def _respond(context, chat_id, pending, flags, is_inger, is_group, from_bu
     )
     if burst_mode:
         prompt += BURST_ADDON
-
-    user_block = _build_pending_block(pending, is_group)
-    media_items = [m.get("media_data") for m in pending if m.get("media_data")]
 
     if media_items:
         current_content = [{"type": "text", "text": user_block}]
@@ -979,7 +982,14 @@ async def _respond(context, chat_id, pending, flags, is_inger, is_group, from_bu
 
     skip_arrival = cnc or dirty or from_busy
     preserve_nl = cnc
-    max_tok = 600 if cnc else (450 if burst_mode else 200)
+    if cnc:
+        max_tok = 900
+    elif has_media_now:
+        max_tok = 1200
+    elif burst_mode:
+        max_tok = 450
+    else:
+        max_tok = 200
 
     answer = await ask_ai_clean(
         messages,
@@ -1067,6 +1077,7 @@ async def _debounce_fire(context, chat_id):
     if (is_inger and not is_group
             and not flags.get("cnc") and not flags.get("gentle")
             and not flags.get("breakdown") and not flags.get("drunk") and not flags.get("joke")
+            and not any(m.get("media_data") for m in pending)
             and random.random() < BUSY_CHANCE_INGER):
         delay = random.uniform(BUSY_DURATION_MIN, BUSY_DURATION_MAX)
         busy_active[chat_id] = {"is_inger": True, "is_group": False, "flags": flags}
@@ -1554,7 +1565,6 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
     is_private = chat_type == "private"
     register_chat(update)
 
-    # --- НОЧНАЯ РУЛЕТКА: если сегодня "спит", молчим полностью ---
     if is_sleeping_now():
         logging.info(f"Chat {chat_id}: sleeping tonight, ignoring message")
         _cancel_task(debounce_tasks, chat_id)
@@ -1575,7 +1585,8 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
     is_inger = is_inger_username(sender_username)
     is_stranger = not is_inger
 
-    user_text = (update.message.text or "").strip()
+    # Берем и обычный текст, и подпись к медиа
+    user_text = (update.message.text or update.message.caption or "").strip()
     has_media = bool(update.message.photo or update.message.video
                      or update.message.animation or update.message.sticker)
     if not user_text and not has_media:
@@ -1803,9 +1814,9 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
         try:
             media_data = await download_and_prepare_media(update, context)
             if media_data:
-                logging.info(f"Chat {chat_id}: media prepared, frames={len(media_data)}")
+                logging.info(f"Чат {chat_id}: медиафайл подготовлен, frames={len(media_data)}")
             else:
-                logging.info(f"Chat {chat_id}: media not prepared")
+                logging.info(f"Чат {chat_id}: медиафайл не подготовлен")
         except Exception:
             logging.exception("media prepare error")
             media_data = None
