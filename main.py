@@ -97,6 +97,15 @@ VIDEO_FRAME_COUNT = 3
 GIF_FRAME_COUNT = 3
 FRAME_MAX_WIDTH = 1280
 
+# --- АУДИО ---
+AUDIO_MAX_BYTES = 12 * 1024 * 1024
+AUDIO_TARGET_FORMAT = "mp3"
+AUDIO_TARGET_SR = 22050
+AUDIO_TARGET_CHANNELS = 1
+AUDIO_TARGET_BITRATE = "96k"
+AUDIO_EXTENSIONS = (".mp3", ".wav", ".ogg", ".m4a", ".flac", ".opus", ".aac")
+VIDEO_EXTENSIONS = (".mp4", ".webm", ".mov", ".mkv")
+
 IRIS_RP_COMMANDS = [
     "поцеловать", "погладить", "обнять", "ударить", "укусить",
     "лизнуть", "прижать", "щипнуть", "отпихнуть", "шлёпнуть",
@@ -181,12 +190,17 @@ DEFAULT_SYSTEM_PROMPT = """
 9. ФОНОВЫЕ ТЕМЫ: изредка и по теме можешь упомянуть группу, тексты песен, алкоголь, Фабен, Улей, свою банду, создание наёмников, «маркетинг». Не вставляй это в каждое сообщение. Барабаны упоминай редко, только когда это реально по делу — не хвастайся ими и не вставляй их в каждую реплику.
 10. ВРЕМЯ: ты знаешь текущее время (оно указано ниже, по поясу МСК+4). Иногда, если это уместно, упоминай время в речи. Не пиши время в каждом сообщении.
 11. НИКОГДА не пиши «Я тут.» как пустую отговорку.
-12. МЕДИА: если Ингер прислал фото, видео, гиф или стикер — ты это видишь. Реагируй на содержимое по-своему, в характере: можешь подколоть, прокомментировать, высмеять, похвалить или уйти в абсурд. Не описывай медиа технически («на фото изображено...»), говори как живой человек, который просто увидел картинку. Если Ингер прямо просит описать, что на фото/видео/гифке/стикере — опиши конкретно, что видишь, без уворотов и шуток.
+12. МЕДИА: если Ингер прислал фото, видео, гиф, стикер, голосовое, музыку или аудио — ты это видишь/слышишь. Реагируй на содержимое по-своему, в характере: можешь подколоть, прокомментировать, высмеять, похвалить или уйти в абсурд. Не описывай медиа технически («на фото изображено...», «в аудио слышно...»), говори как живой человек, который просто увидел картинку или услышал звук. Если Ингер прямо просит описать, что на фото/видео/гифке/стикере, или что за песня/голос/звук — опиши конкретно, без уворотов и шуток.
 """
 
 MEDIA_DIRECT_ADDON = """
 ВНИМАНИЕ, ЕСТЬ МЕДИА:
 К сообщению прикреплены кадры/фото. Ты их видишь. Если Ингер спрашивает «что на фото/гифке/видео», просит прочитать текст или решить уравнение — отвечай по существу, конкретно и без уворотов. Для такого ответа можно написать до 4–5 строк, это исключение из правила про 6–14 слов. Не говори, что фото/гифка потерялись, если кадры прикреплены.
+"""
+
+AUDIO_DIRECT_ADDON = """
+ВНИМАНИЕ, ЕСТЬ АУДИО:
+К сообщению прикреплена аудиодорожка (голосовое, музыка, звук из видео). Ты её слышишь. Реагируй на то, что слышишь: содержание, настроение, жанр, слова, интонацию, ритм. Если Ингер просит что-то определить, описать или прокомментировать звук — делай конкретно и по существу, без уворотов. Для такого ответа можно написать до 4–5 строк, это исключение из правила про 6–14 слов. Не говори, что аудио не пришло или ты не слышишь — если аудио прикреплено, ты его слышишь.
 """
 
 STRANGER_PRIVATE_ADDON = """
@@ -673,7 +687,7 @@ def _messages_have_media(messages):
         c = m.get("content")
         if isinstance(c, list):
             for part in c:
-                if isinstance(part, dict) and part.get("type") in ("image_url", "video_url"):
+                if isinstance(part, dict) and part.get("type") in ("image_url", "video_url", "input_audio"):
                     return True
     return False
 
@@ -740,8 +754,8 @@ async def ask_ai_clean(messages, *, max_tokens=500, temperature=0.95, skip_arriv
     try:
         fix_messages = list(messages)
         media_hint = (
-            " Если выше есть картинка или кадры — обязательно отреагируй именно на то, что на них, "
-            "без уворотов и без слов про то, что ты не видишь изображение."
+            " Если выше есть картинка, кадры или аудио — обязательно отреагируй именно на то, что видишь/слышишь, "
+            "без уворотов и без слов про то, что ты не видишь или не слышишь."
             if _messages_have_media(fix_messages) else ""
         )
         fix_messages.append({
@@ -768,6 +782,18 @@ async def ask_ai_clean(messages, *, max_tokens=500, temperature=0.95, skip_arriv
     if last_error:
         logging.warning(f"ask_ai_clean fallback used: {last_error}")
     return random.choice(FALLBACK_INGER if is_inger else FALLBACK_STRANGER)
+
+
+def _cleanup_dir(path: str):
+    try:
+        for name in os.listdir(path):
+            try:
+                os.unlink(os.path.join(path, name))
+            except OSError:
+                pass
+        os.rmdir(path)
+    except Exception:
+        pass
 
 
 def _read_frame_files(tmp_dir):
@@ -889,21 +915,79 @@ def _extract_frames(video_bytes: bytes, suffix: str, num_frames: int, max_width:
 
         return frames
     finally:
-        try:
-            for name in os.listdir(tmp_dir):
-                try:
-                    os.unlink(os.path.join(tmp_dir, name))
-                except OSError:
-                    pass
-            os.rmdir(tmp_dir)
-        except Exception:
-            pass
+        _cleanup_dir(tmp_dir)
+
+
+def _run_ffmpeg_audio(src_path: str, out_path: str, has_video: bool) -> bool:
+    if imageio_ffmpeg is None:
+        return False
+    try:
+        ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        logging.exception("get_ffmpeg_exe error")
+        return False
+    cmd = [ffmpeg_exe, "-y", "-i", src_path]
+    if has_video:
+        cmd.append("-vn")
+    cmd += [
+        "-acodec", "libmp3lame", "-ab", AUDIO_TARGET_BITRATE,
+        "-ar", str(AUDIO_TARGET_SR), "-ac", str(AUDIO_TARGET_CHANNELS),
+        out_path,
+    ]
+    try:
+        p = subprocess.run(cmd, capture_output=True, timeout=60)
+        if p.returncode != 0:
+            logging.warning(f"ffmpeg audio failed: {(p.stderr or '')[-300:]!r}")
+            return False
+        return os.path.exists(out_path) and os.path.getsize(out_path) > 0
+    except Exception:
+        logging.exception("ffmpeg audio run error")
+        return False
+
+
+def _extract_audio_from_video(video_bytes: bytes, suffix: str = ".mp4") -> bytes | None:
+    if not video_bytes or imageio_ffmpeg is None:
+        return None
+    tmp_dir = tempfile.mkdtemp(prefix="tgaud_")
+    src_path = os.path.join(tmp_dir, "input" + (suffix or ".mp4"))
+    out_path = os.path.join(tmp_dir, "audio.mp3")
+    try:
+        with open(src_path, "wb") as f:
+            f.write(video_bytes)
+        if _run_ffmpeg_audio(src_path, out_path, has_video=True):
+            with open(out_path, "rb") as f:
+                return f.read()
+    except Exception:
+        logging.exception("_extract_audio_from_video error")
+    finally:
+        _cleanup_dir(tmp_dir)
+    return None
+
+
+def _normalize_audio_to_mp3(audio_bytes: bytes, suffix: str = ".bin") -> bytes | None:
+    if not audio_bytes or imageio_ffmpeg is None:
+        return None
+    tmp_dir = tempfile.mkdtemp(prefix="tgvoice_")
+    src_path = os.path.join(tmp_dir, "input" + (suffix or ".bin"))
+    out_path = os.path.join(tmp_dir, "audio.mp3")
+    try:
+        with open(src_path, "wb") as f:
+            f.write(audio_bytes)
+        if _run_ffmpeg_audio(src_path, out_path, has_video=False):
+            with open(out_path, "rb") as f:
+                return f.read()
+    except Exception:
+        logging.exception("_normalize_audio_to_mp3 error")
+    finally:
+        _cleanup_dir(tmp_dir)
+    return None
 
 
 async def download_and_prepare_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
     msg = update.message
     media = None
     media_type = None
+    suffix = ".bin"
 
     if msg.photo:
         media = msg.photo[-1]
@@ -914,30 +998,58 @@ async def download_and_prepare_media(update: Update, context: ContextTypes.DEFAU
     elif msg.animation:
         media = msg.animation
         media_type = "gif"
+        suffix = ".mp4"
     elif msg.video:
         media = msg.video
         media_type = "video"
+        suffix = ".mp4"
+    elif msg.voice:
+        media = msg.voice
+        media_type = "audio"
+        suffix = ".ogg"
+    elif msg.audio:
+        media = msg.audio
+        media_type = "audio"
+        suffix = ".mp3"
     elif msg.document:
         doc = msg.document
         mime = (doc.mime_type or "").lower()
         fname = (doc.file_name or "").lower()
-        if mime.startswith("video/") or mime == "image/gif" or fname.endswith((".mp4", ".webm", ".gif", ".mov")):
+        if mime.startswith("audio/") or fname.endswith(AUDIO_EXTENSIONS):
             media = doc
-            media_type = "gif" if (mime == "image/gif" or fname.endswith(".gif")) else "video"
+            media_type = "audio"
+            suffix = next((e for e in AUDIO_EXTENSIONS if fname.endswith(e)), ".bin")
+        elif mime == "image/gif" or fname.endswith(".gif"):
+            media = doc
+            media_type = "gif"
+            suffix = ".gif"
+        elif mime.startswith("video/") or fname.endswith(VIDEO_EXTENSIONS):
+            media = doc
+            media_type = "video"
+            suffix = next((e for e in VIDEO_EXTENSIONS if fname.endswith(e)), ".mp4")
     else:
         return None
 
     try:
         file_size = getattr(media, "file_size", None) or 0
-        if file_size and file_size > MAX_MEDIA_BYTES:
-            logging.warning(f"Media too big: {file_size}")
+        limit = AUDIO_MAX_BYTES if media_type == "audio" else MAX_MEDIA_BYTES
+        if file_size and file_size > limit:
+            logging.warning(f"Media too big ({media_type}): {file_size} > {limit}")
             return None
+
         file = await context.bot.get_file(media.file_id)
         data = bytes(await file.download_as_bytearray())
 
+        if media_type == "audio" and len(data) > AUDIO_MAX_BYTES:
+            logging.warning(f"Audio after download too big: {len(data)}")
+            return None
+
         if media_type == "photo":
-            return [{"type": "image", "mime": "image/jpeg",
-                     "b64": base64.b64encode(data).decode("utf-8")}]
+            return {
+                "images": [{"type": "image", "mime": "image/jpeg",
+                            "b64": base64.b64encode(data).decode("utf-8")}],
+                "audio": None,
+            }
 
         if media_type == "sticker":
             if getattr(media, "is_animated", False):
@@ -945,32 +1057,63 @@ async def download_and_prepare_media(update: Update, context: ContextTypes.DEFAU
                 return None
             if getattr(media, "is_video", False):
                 frames = await asyncio.to_thread(_extract_frames, data, ".webm", 1, FRAME_MAX_WIDTH)
-                if frames:
-                    return [{"type": "image", "mime": "image/jpeg",
-                             "b64": base64.b64encode(frames[0]).decode("utf-8")}]
-                return None
-            return [{"type": "image", "mime": "image/webp",
-                     "b64": base64.b64encode(data).decode("utf-8")}]
+                if not frames:
+                    return None
+                return {
+                    "images": [{"type": "image", "mime": "image/jpeg",
+                                "b64": base64.b64encode(frames[0]).decode("utf-8")}],
+                    "audio": None,
+                }
+            return {
+                "images": [{"type": "image", "mime": "image/webp",
+                            "b64": base64.b64encode(data).decode("utf-8")}],
+                "audio": None,
+            }
 
         if media_type == "gif":
-            frames = await asyncio.to_thread(_extract_frames, data, ".mp4", GIF_FRAME_COUNT, FRAME_MAX_WIDTH)
+            frames = await asyncio.to_thread(_extract_frames, data, suffix, GIF_FRAME_COUNT, FRAME_MAX_WIDTH)
             if not frames:
-                frames = await asyncio.to_thread(_extract_frames, data, ".mp4", 1, FRAME_MAX_WIDTH)
-            if frames:
-                return [{"type": "image", "mime": "image/jpeg",
-                         "b64": base64.b64encode(f).decode("utf-8")} for f in frames]
-            return None
+                frames = await asyncio.to_thread(_extract_frames, data, suffix, 1, FRAME_MAX_WIDTH)
+            audio = await asyncio.to_thread(_extract_audio_from_video, data, suffix)
+            if audio and len(audio) > AUDIO_MAX_BYTES:
+                logging.warning(f"gif audio too big: {len(audio)}")
+                audio = None
+            if not frames and not audio:
+                return None
+            return {
+                "images": [{"type": "image", "mime": "image/jpeg",
+                            "b64": base64.b64encode(f).decode("utf-8")} for f in frames],
+                "audio": audio,
+            }
 
         if media_type == "video":
-            frames = await asyncio.to_thread(_extract_frames, data, ".mp4", VIDEO_FRAME_COUNT, FRAME_MAX_WIDTH)
-            if frames:
-                return [{"type": "image", "mime": "image/jpeg",
-                         "b64": base64.b64encode(f).decode("utf-8")} for f in frames]
-            return None
+            frames = await asyncio.to_thread(_extract_frames, data, suffix, VIDEO_FRAME_COUNT, FRAME_MAX_WIDTH)
+            audio = await asyncio.to_thread(_extract_audio_from_video, data, suffix)
+            if audio and len(audio) > AUDIO_MAX_BYTES:
+                logging.warning(f"video audio too big: {len(audio)}")
+                audio = None
+            if not frames and not audio:
+                return None
+            return {
+                "images": [{"type": "image", "mime": "image/jpeg",
+                            "b64": base64.b64encode(f).decode("utf-8")} for f in frames],
+                "audio": audio,
+            }
+
+        if media_type == "audio":
+            mp3 = await asyncio.to_thread(_normalize_audio_to_mp3, data, suffix)
+            if not mp3:
+                logging.warning("audio normalize failed, skipping")
+                return None
+            if len(mp3) > AUDIO_MAX_BYTES:
+                logging.warning(f"audio after re-encode too big: {len(mp3)}")
+                return None
+            return {"images": [], "audio": mp3}
 
     except Exception:
         logging.exception("download_and_prepare_media error")
         return None
+    return None
 
 
 def _build_pending_block(pending, is_group):
@@ -1037,11 +1180,20 @@ async def _respond(context, chat_id, pending, flags, is_inger, is_group, from_bu
     cnc = flags.get("cnc", False)
     dirty = flags.get("dirty", False)
     user_block = _build_pending_block(pending, is_group)
-    media_items = [m.get("media_data") for m in pending if m.get("media_data")]
-    has_media_now = bool(media_items)
 
-    if has_media_now:
+    media_items = [m.get("media_data") for m in pending if m.get("media_data")]
+    media_items = [
+        m for m in media_items
+        if isinstance(m, dict) and (m.get("images") or m.get("audio"))
+    ]
+    has_media_now = bool(media_items)
+    has_audio_now = any(m.get("audio") for m in media_items)
+    has_images_now = any(m.get("images") for m in media_items)
+
+    if has_images_now:
         prompt += MEDIA_DIRECT_ADDON
+    if has_audio_now:
+        prompt += AUDIO_DIRECT_ADDON
 
     burst_mode = (
         not cnc
@@ -1059,16 +1211,20 @@ async def _respond(context, chat_id, pending, flags, is_inger, is_group, from_bu
     if media_items:
         current_content = [{"type": "text", "text": user_block}]
         for m in media_items:
-            if isinstance(m, list):
-                for frame in m:
-                    current_content.append({
-                        "type": "image_url",
-                        "image_url": {"url": f"data:{frame['mime']};base64,{frame['b64']}"}
-                    })
-            else:
+            for frame in (m.get("images") or []):
                 current_content.append({
                     "type": "image_url",
-                    "image_url": {"url": f"data:{m['mime']};base64,{m['b64']}"}
+                    "image_url": {"url": f"data:{frame['mime']};base64,{frame['b64']}"}
+                })
+            audio = m.get("audio")
+            if audio:
+                b64_audio = base64.b64encode(audio).decode("utf-8")
+                current_content.append({
+                    "type": "input_audio",
+                    "input_audio": {
+                        "data": b64_audio,
+                        "format": AUDIO_TARGET_FORMAT
+                    }
                 })
     else:
         current_content = user_block
@@ -1085,8 +1241,10 @@ async def _respond(context, chat_id, pending, flags, is_inger, is_group, from_bu
     preserve_nl = cnc
     if cnc:
         max_tok = 900
-    elif has_media_now:
+    elif has_images_now:
         max_tok = 1200
+    elif has_audio_now:
+        max_tok = 900
     elif burst_mode:
         max_tok = 450
     else:
@@ -1687,16 +1845,40 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
     is_stranger = not is_inger
 
     user_text = (update.message.text or update.message.caption or "").strip()
-    has_media = bool(update.message.photo or update.message.video
-                     or update.message.animation or update.message.sticker
-                     or (update.message.document and (
-                         (update.message.document.mime_type or "").startswith(("video/", "image/gif"))
-                         or (update.message.document.file_name or "").lower().endswith((".mp4", ".webm", ".gif", ".mov")))))
+
+    doc = update.message.document
+    doc_is_media = False
+    if doc:
+        dmime = (doc.mime_type or "").lower()
+        dfname = (doc.file_name or "").lower()
+        if (dmime.startswith(("video/", "audio/", "image/gif"))
+                or dfname.endswith(VIDEO_EXTENSIONS + AUDIO_EXTENSIONS + (".gif",))):
+            doc_is_media = True
+
+    has_media = bool(
+        update.message.photo
+        or update.message.video
+        or update.message.animation
+        or update.message.sticker
+        or update.message.voice
+        or update.message.audio
+        or doc_is_media
+    )
+
     if not user_text and not has_media:
         return
     if not user_text:
         if update.message.sticker and getattr(update.message.sticker, "emoji", None):
             user_text = f"[Стикер: {update.message.sticker.emoji}]"
+        elif update.message.voice:
+            user_text = "[Голосовое сообщение]"
+        elif update.message.audio:
+            title = update.message.audio.title or update.message.audio.file_name or "без названия"
+            user_text = f"[Аудио: {title}]"
+        elif update.message.video:
+            user_text = "[Видео]"
+        elif doc_is_media:
+            user_text = f"[Файл: {doc.file_name or 'медиа'}]"
         else:
             user_text = "[медиа]"
     if len(user_text) > MAX_USER_MESSAGE_LEN:
@@ -1920,9 +2102,13 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
         try:
             media_data = await download_and_prepare_media(update, context)
             if media_data:
-                logging.info(f"Чат {chat_id}: медиафайл подготовлен, frames={len(media_data)}")
+                logging.info(
+                    f"Чат {chat_id}: медиа подготовлено, "
+                    f"images={len(media_data.get('images') or [])}, "
+                    f"audio={'yes' if media_data.get('audio') else 'no'}"
+                )
             else:
-                logging.info(f"Чат {chat_id}: медиафайл не подготовлен")
+                logging.info(f"Чат {chat_id}: медиа не подготовлено")
         except Exception:
             logging.exception("media prepare error")
             media_data = None
@@ -1978,7 +2164,8 @@ def main():
     app.add_handler(CallbackQueryHandler(friend_callback, pattern="^friend_"))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, chat))
     app.add_handler(MessageHandler(
-        filters.PHOTO | filters.VIDEO | filters.ANIMATION | filters.Sticker.ALL | filters.Document.ALL,
+        filters.PHOTO | filters.VIDEO | filters.ANIMATION | filters.Sticker.ALL
+        | filters.Document.ALL | filters.AUDIO | filters.VOICE,
         chat
     ))
     app.run_polling(drop_pending_updates=True)
