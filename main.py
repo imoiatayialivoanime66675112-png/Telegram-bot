@@ -366,6 +366,7 @@ awaiting_user = defaultdict(bool)
 
 night_sleep_date = None
 night_sleep_today = False
+force_awake_chat = defaultdict(bool)
 
 MAX_HISTORY = 24
 MAX_USER_MESSAGE_LEN = 4000
@@ -382,6 +383,12 @@ def is_sleeping_now() -> bool:
             logging.info(f"Night sleep roll for {today}: sleeping={night_sleep_today}")
         return night_sleep_today
     return False
+
+
+def is_chat_sleeping(chat_id) -> bool:
+    if force_awake_chat.get(chat_id):
+        return False
+    return is_sleeping_now()
 
 
 def is_inger_username(username: str) -> bool:
@@ -1156,7 +1163,7 @@ async def _send_answer_parts(bot, chat_id, answer, is_cnc, skip_arrival, reply_t
 
 
 async def _respond(context, chat_id, pending, flags, is_inger, is_group, from_busy=False):
-    if is_sleeping_now():
+    if is_chat_sleeping(chat_id):
         logging.info(f"Chat {chat_id}: bot is sleeping, skip response")
         return
 
@@ -1315,7 +1322,7 @@ async def _debounce_wait(context, chat_id, delay):
 
 
 async def _debounce_fire(context, chat_id):
-    if is_sleeping_now():
+    if is_chat_sleeping(chat_id):
         pending_msgs[chat_id] = []
         logging.info(f"Chat {chat_id}: sleeping, dropping pending")
         return
@@ -1369,7 +1376,7 @@ async def _busy_return(context, chat_id):
     meta = busy_active.get(chat_id) or {"is_inger": True, "is_group": False, "flags": {}}
     busy_active[chat_id] = None
 
-    if is_sleeping_now():
+    if is_chat_sleeping(chat_id):
         pending_msgs.pop(chat_id, None)
         logging.info(f"Chat {chat_id}: busy return skipped (sleeping)")
         return
@@ -1416,7 +1423,7 @@ async def _user_ignore_wait(context, chat_id, delay):
 
 
 async def _user_ignore_check(context, chat_id):
-    if is_sleeping_now():
+    if is_chat_sleeping(chat_id):
         awaiting_user[chat_id] = False
         return
     if not awaiting_user.get(chat_id):
@@ -1460,7 +1467,7 @@ async def _initiative_followup_1(app, chat_id):
 
 
 async def _do_initiative_followup_1(app, chat_id):
-    if is_sleeping_now():
+    if is_chat_sleeping(chat_id):
         initiative_followup_stage[chat_id] = 0
         return
     if initiative_followup_stage.get(chat_id) != 1:
@@ -1501,7 +1508,7 @@ async def _initiative_followup_2(app, chat_id):
 
 
 async def _do_initiative_followup_2(app, chat_id):
-    if is_sleeping_now():
+    if is_chat_sleeping(chat_id):
         initiative_followup_stage[chat_id] = 0
         return
     if initiative_followup_stage.get(chat_id) != 2:
@@ -1533,6 +1540,8 @@ async def maybe_send_ping(app):
     chat_id, info = random.choice(list(known_chats.items()))
     if chat_id in ignored_forever or hate_remaining.get(chat_id, 0) > 0:
         return
+    if force_awake_chat.get(chat_id):
+        pass
     is_inger = bool(info.get("is_inger"))
     if is_inger:
         prompt = full_prompt(with_gentle=gentle_mode[chat_id]) + INITIATIVE_INGER_ADDON
@@ -1638,6 +1647,18 @@ async def reset(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def myid(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(str(update.effective_chat.id))
+
+
+async def force_wake(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_inger_username((update.effective_user.username or "").lower() if update.effective_user else ""):
+        await update.message.reply_text("Не твоё дело.")
+        return
+    chat_id = update.effective_chat.id
+    force_awake_chat[chat_id] = not force_awake_chat[chat_id]
+    if force_awake_chat[chat_id]:
+        await update.message.reply_text("Не сплю. Чего хотел?")
+    else:
+        await update.message.reply_text("Ладно, могу и поспать. Если ночь - вырублюсь.")
 
 
 async def force_breakdown(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1813,7 +1834,7 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
     is_private = chat_type == "private"
     register_chat(update)
 
-    if is_sleeping_now():
+    if is_chat_sleeping(chat_id):
         logging.info(f"Chat {chat_id}: sleeping tonight, ignoring message")
         _cancel_task(debounce_tasks, chat_id)
         return
@@ -2144,6 +2165,7 @@ def main():
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("reset", reset))
     app.add_handler(CommandHandler("myid", myid))
+    app.add_handler(CommandHandler("wake", force_wake))
     app.add_handler(CommandHandler("breakdown", force_breakdown))
     app.add_handler(CommandHandler("drunk", force_drunk))
     app.add_handler(CommandHandler("joke", force_joke))
