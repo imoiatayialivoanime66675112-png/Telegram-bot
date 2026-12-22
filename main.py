@@ -689,7 +689,8 @@ def _messages_have_media(messages):
             for part in c:
                 if isinstance(part, dict) and part.get("type") in ("image_url", "video_url"):
                     return True
-    return Falsedef _strip_media_from_messages(messages):
+    return False
+    def _strip_media_from_messages(messages):
     out = []
     for m in messages or []:
         mc = dict(m)
