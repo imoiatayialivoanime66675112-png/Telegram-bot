@@ -17,6 +17,16 @@ from telegram.ext import (
 )
 from openai import OpenAI
 
+try:
+    import imageio_ffmpeg
+except Exception:
+    imageio_ffmpeg = None
+
+try:
+    import cv2
+except Exception:
+    cv2 = None
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
@@ -82,7 +92,7 @@ BUSY_DURATION_MAX = 300
 USER_IGNORE_REMINDER_MIN = 900
 USER_IGNORE_REMINDER_MAX = 2100
 USER_IGNORE_FOLLOWUP_CHANCE = 0.75
-MAX_MEDIA_BYTES = 10 * 1024 * 1024
+MAX_MEDIA_BYTES = 20 * 1024 * 1024
 VIDEO_FRAME_COUNT = 3
 GIF_FRAME_COUNT = 3
 FRAME_MAX_WIDTH = 1280
@@ -630,7 +640,6 @@ def clean_answer(text: str, skip_arrival=False, preserve_newlines=False, keep_bu
     text = re.sub(r"(?i)\bmoon\b", "Мун", text)
     text = re.sub(r"[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af\u0600-\u06FF\u0E00-\u0E7F\u0900-\u097F]+", "", text)
 
-    # Сохраняем математические переменные до вырезания латиницы
     text = re.sub(r"(?i)(?<![a-z])x([0-9_₁₂₃₄₅₆₇₈₉]*)(?![a-z])", r"икс\1", text)
     text = re.sub(r"(?i)(?<![a-z])y([0-9_₁₂₃₄₅₆₇₈₉]*)(?![a-z])", r"игрек\1", text)
     text = re.sub(r"(?i)(?<![a-z])z([0-9_₁₂₃₄₅₆₇₈₉]*)(?![a-z])", r"зет\1", text)
@@ -728,7 +737,6 @@ async def ask_ai_clean(messages, *, max_tokens=500, temperature=0.95, skip_arriv
                 messages = _strip_media_from_messages(messages)
                 has_media = False
 
-    # Финальная попытка: НЕ вырезаем медиа, если оно есть, а просим отреагировать именно на него
     try:
         fix_messages = list(messages)
         media_hint = (
@@ -762,63 +770,134 @@ async def ask_ai_clean(messages, *, max_tokens=500, temperature=0.95, skip_arriv
     return random.choice(FALLBACK_INGER if is_inger else FALLBACK_STRANGER)
 
 
-def _extract_frames(video_bytes: bytes, suffix: str, num_frames: int, max_width: int) -> list[bytes]:
-    frames = []
+def _read_frame_files(tmp_dir):
+    files = []
     try:
-        with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
-            tmp.write(video_bytes)
-            src_path = tmp.name
+        for name in sorted(os.listdir(tmp_dir)):
+            if name.startswith("frame_") and name.endswith(".jpg"):
+                p = os.path.join(tmp_dir, name)
+                with open(p, "rb") as f:
+                    files.append(f.read())
     except Exception:
-        logging.exception("temp file write error")
+        logging.exception("read_frame_files error")
+    return files
+
+
+def _extract_with_ffmpeg(ffmpeg_exe: str, src_path: str, tmp_dir: str, num_frames: int, max_width: int) -> list[bytes]:
+    out_pattern = os.path.join(tmp_dir, "frame_%03d.jpg")
+
+    attempts = [
+        (f"fps=1,scale={max_width}:-1", str(num_frames)),
+        (f"fps=2,scale={max_width}:-1", str(num_frames)),
+        (f"scale={max_width}:-1", "1"),
+    ]
+
+    last_err = ""
+    for vf, frames_arg in attempts:
+        cmd = [
+            ffmpeg_exe, "-y", "-i", src_path,
+            "-vf", vf, "-frames:v", frames_arg, out_pattern
+        ]
+        try:
+            p = subprocess.run(cmd, capture_output=True, text=True, timeout=25)
+            if p.returncode != 0:
+                last_err = (p.stderr or "")[-300:]
+            frames = _read_frame_files(tmp_dir)
+            if frames:
+                return frames
+        except Exception as e:
+            last_err = str(e)
+
+    if last_err:
+        logging.warning(f"ffmpeg extract failed: {last_err!r}")
+    return []
+
+
+def _extract_with_cv2(src_path: str, num_frames: int, max_width: int) -> list[bytes]:
+    if cv2 is None:
+        return []
+    frames = []
+    cap = None
+    try:
+        cap = cv2.VideoCapture(src_path)
+        if not cap.isOpened():
+            logging.warning("cv2 could not open video")
+            return []
+        total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 0
+        if total > 0:
+            idxs = [max(0, min(total - 1, int(total * (i + 0.5) / num_frames))) for i in range(num_frames)]
+        else:
+            idxs = [0, 10, 20][:num_frames]
+        for idx in idxs:
+            cap.set(cv2.CAP_PROP_POS_FRAMES, idx)
+            ok, frame = cap.read()
+            if not ok or frame is None:
+                continue
+            h, w = frame.shape[:2]
+            if w > max_width:
+                scale = max_width / float(w)
+                frame = cv2.resize(frame, (max_width, int(h * scale)))
+            ok_enc, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
+            if ok_enc:
+                frames.append(buf.tobytes())
+    except Exception:
+        logging.exception("cv2 extract error")
+    finally:
+        if cap is not None:
+            try:
+                cap.release()
+            except Exception:
+                pass
+    return frames
+
+
+def _extract_frames(video_bytes: bytes, suffix: str, num_frames: int, max_width: int) -> list[bytes]:
+    if not video_bytes:
         return []
 
+    tmp_dir = tempfile.mkdtemp(prefix="tgvid_")
+    src_path = os.path.join(tmp_dir, "input" + (suffix or ".mp4"))
+
     try:
-        probe = subprocess.run(
-            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
-             "-of", "default=noprint_wrappers=1:nokey=1", src_path],
-            capture_output=True, text=True, timeout=10
-        )
-        try:
-            duration = float(probe.stdout.strip())
-        except (ValueError, AttributeError):
-            duration = 0.0
-
-        if duration <= 0:
-            timestamps = [i * 1.5 for i in range(num_frames)]
-        else:
-            step = duration / (num_frames + 1)
-            timestamps = [step * (i + 1) for i in range(num_frames)]
-
-        for ts in timestamps:
-            try:
-                with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as tmpf:
-                    frame_path = tmpf.name
-                cmd = [
-                    "ffmpeg", "-ss", str(ts), "-i", src_path,
-                    "-frames:v", "1", "-vf", f"scale={max_width}:-1",
-                    "-q:v", "2", frame_path, "-y"
-                ]
-                subprocess.run(cmd, capture_output=True, timeout=15)
-                try:
-                    with open(frame_path, "rb") as f:
-                        frames.append(f.read())
-                except FileNotFoundError:
-                    pass
-                finally:
-                    try:
-                        os.unlink(frame_path)
-                    except OSError:
-                        pass
-            except Exception:
-                logging.exception("frame extraction per-timestamp error")
+        with open(src_path, "wb") as f:
+            f.write(video_bytes)
     except Exception:
-        logging.exception("ffmpeg extraction error")
+        logging.exception("temp video write error")
+        return []
+
+    frames = []
+
+    try:
+        ffmpeg_exe = None
+        if imageio_ffmpeg is not None:
+            try:
+                ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
+            except Exception:
+                logging.exception("imageio_ffmpeg get_ffmpeg_exe error")
+
+        if ffmpeg_exe:
+            logging.info(f"Extracting frames via imageio_ffmpeg: {ffmpeg_exe}")
+            frames = _extract_with_ffmpeg(ffmpeg_exe, src_path, tmp_dir, num_frames, max_width)
+
+        if not frames and cv2 is not None:
+            logging.info("Extracting frames via cv2")
+            frames = _extract_with_cv2(src_path, num_frames, max_width)
+
+        if not frames:
+            logging.info("Extracting frames via system ffmpeg")
+            frames = _extract_with_ffmpeg("ffmpeg", src_path, tmp_dir, num_frames, max_width)
+
+        return frames
     finally:
         try:
-            os.unlink(src_path)
-        except OSError:
+            for name in os.listdir(tmp_dir):
+                try:
+                    os.unlink(os.path.join(tmp_dir, name))
+                except OSError:
+                    pass
+            os.rmdir(tmp_dir)
+        except Exception:
             pass
-    return frames
 
 
 async def download_and_prepare_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -838,6 +917,13 @@ async def download_and_prepare_media(update: Update, context: ContextTypes.DEFAU
     elif msg.video:
         media = msg.video
         media_type = "video"
+    elif msg.document:
+        doc = msg.document
+        mime = (doc.mime_type or "").lower()
+        fname = (doc.file_name or "").lower()
+        if mime.startswith("video/") or mime == "image/gif" or fname.endswith((".mp4", ".webm", ".gif", ".mov")):
+            media = doc
+            media_type = "gif" if (mime == "image/gif" or fname.endswith(".gif")) else "video"
     else:
         return None
 
@@ -867,7 +953,6 @@ async def download_and_prepare_media(update: Update, context: ContextTypes.DEFAU
                      "b64": base64.b64encode(data).decode("utf-8")}]
 
         if media_type == "gif":
-            # Telegram присылает GIF (animation) как MP4, а не .gif
             frames = await asyncio.to_thread(_extract_frames, data, ".mp4", GIF_FRAME_COUNT, FRAME_MAX_WIDTH)
             if not frames:
                 frames = await asyncio.to_thread(_extract_frames, data, ".mp4", 1, FRAME_MAX_WIDTH)
@@ -958,7 +1043,6 @@ async def _respond(context, chat_id, pending, flags, is_inger, is_group, from_bu
     if has_media_now:
         prompt += MEDIA_DIRECT_ADDON
 
-    # Burst отключаем, если есть медиа — иначе ответ по картинке может развалиться
     burst_mode = (
         not cnc
         and not dirty
@@ -1604,11 +1688,17 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     user_text = (update.message.text or update.message.caption or "").strip()
     has_media = bool(update.message.photo or update.message.video
-                     or update.message.animation or update.message.sticker)
+                     or update.message.animation or update.message.sticker
+                     or (update.message.document and (
+                         (update.message.document.mime_type or "").startswith(("video/", "image/gif"))
+                         or (update.message.document.file_name or "").lower().endswith((".mp4", ".webm", ".gif", ".mov")))))
     if not user_text and not has_media:
         return
     if not user_text:
-        user_text = "[медиа]"
+        if update.message.sticker and getattr(update.message.sticker, "emoji", None):
+            user_text = f"[Стикер: {update.message.sticker.emoji}]"
+        else:
+            user_text = "[медиа]"
     if len(user_text) > MAX_USER_MESSAGE_LEN:
         user_text = user_text[:MAX_USER_MESSAGE_LEN]
 
@@ -1887,7 +1977,10 @@ def main():
     app.add_handler(CommandHandler("setfriend", force_friend))
     app.add_handler(CallbackQueryHandler(friend_callback, pattern="^friend_"))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, chat))
-    app.add_handler(MessageHandler(filters.PHOTO | filters.VIDEO | filters.ANIMATION | filters.Sticker.ALL, chat))
+    app.add_handler(MessageHandler(
+        filters.PHOTO | filters.VIDEO | filters.ANIMATION | filters.Sticker.ALL | filters.Document.ALL,
+        chat
+    ))
     app.run_polling(drop_pending_updates=True)
 
 
