@@ -1771,7 +1771,46 @@ async def force_friend(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except Exception:
             logging.exception("force_friend announce error")
 
+async def show_chats(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_inger_username((update.effective_user.username or "").lower() if update.effective_user else ""):
+        await update.message.reply_text("Не твоё дело.")
+        return
 
+    lines = []
+    for cid, info in known_chats.items():
+        uname = user_usernames.get(cid, "")
+        is_ing = info.get("is_inger")
+        tags = []
+        if is_ing:
+            tags.append("ИНГЕР")
+        if cid == friend_info.get("user_id"):
+            tags.append("друг")
+        if cid in vouched_users:
+            tags.append("vouched")
+        if cid in ignored_forever:
+            tags.append("ignored")
+        if hate_remaining.get(cid, 0) > 0:
+            tags.append(f"hate:{hate_remaining[cid]}")
+        last_t = last_user_time.get(cid, 0)
+        last_s = datetime.fromtimestamp(last_t, MSK_PLUS_4).strftime("%d.%m %H:%M") if last_t else "-"
+        hist_len = len(history.get(cid, []))
+        line = f"{cid}"
+        if uname:
+            line += f" @{uname}"
+        if tags:
+            line += f" [{', '.join(tags)}]"
+        line += f" | msgs:{hist_len} | last:{last_s}"
+        lines.append(line)
+
+    if not lines:
+        await update.message.reply_text("Пока ни с кем не общался.")
+        return
+
+    text = "Чаты:\n" + "\n".join(lines[:40])
+    if len(lines) > 40:
+        text += f"\n... и ещё {len(lines) - 40}"
+    await update.message.reply_text(text)
+    
 async def friend_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     try:
@@ -2151,6 +2190,7 @@ def main():
     app.add_handler(CommandHandler("drunk", force_drunk))
     app.add_handler(CommandHandler("normal", force_normal))
     app.add_handler(CommandHandler("setfriend", force_friend))
+    app.add_handler(CommandHandler("chats", show_chats))
     app.add_handler(CallbackQueryHandler(friend_callback, pattern="^friend_"))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, chat))
     app.add_handler(MessageHandler(
