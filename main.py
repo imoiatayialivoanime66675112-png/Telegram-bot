@@ -342,6 +342,7 @@ state_remaining = defaultdict(int)
 vouched_users = set()
 hate_remaining = defaultdict(int)
 ignored_forever = set()
+banned_users = set()
 known_chats = {}
 ignored_users = defaultdict(set)
 user_usernames = {}
@@ -1270,6 +1271,9 @@ async def _respond(context, chat_id, pending, flags, is_inger, is_group, from_bu
     if flags.get("praise_inger") and not flags.get("hate"):
         reply_to_id = pending[-1].get("message_id")
 
+    if flags.get("breakdown") and not cnc:
+        answer = answer.upper()
+
     await _send_answer_parts(
         context.bot, chat_id, answer,
         is_cnc=cnc,
@@ -1771,6 +1775,69 @@ async def force_friend(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except Exception:
             logging.exception("force_friend announce error")
 
+
+async def force_ban(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_inger_username((update.effective_user.username or "").lower() if update.effective_user else ""):
+        await update.message.reply_text("Не твоё дело.")
+        return
+    uid = None
+    target_username = ""
+    if context.args:
+        raw = context.args[0].strip().lower().lstrip("@")
+        if raw.isdigit():
+            uid = int(raw)
+            target_username = user_usernames.get(uid, str(uid))
+        else:
+            uid = username_ids.get(raw)
+            target_username = raw
+    else:
+        await update.message.reply_text("Кого банить? Напиши /ban @username или /ban id")
+        return
+    if uid is None:
+        await update.message.reply_text("Не нашёл такого. Пусть сначала напишет мне.")
+        return
+    banned_users.add(uid)
+    ignored_forever.add(uid)
+    vouched_users.discard(uid)
+    hate_remaining[uid] = 0
+    if friend_info["user_id"] == uid:
+        friend_info["user_id"] = None
+    await update.message.reply_text(random.choice([
+        f"Всё, @{target_username} в бане. Пусть катится.",
+        f"Забанил @{target_username}. Больше не потревожит.",
+        f"@{target_username} в игноре навсегда. Хаха.",
+    ]))
+
+
+async def force_unban(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_inger_username((update.effective_user.username or "").lower() if update.effective_user else ""):
+        await update.message.reply_text("Не твоё дело.")
+        return
+    uid = None
+    target_username = ""
+    if context.args:
+        raw = context.args[0].strip().lower().lstrip("@")
+        if raw.isdigit():
+            uid = int(raw)
+            target_username = user_usernames.get(uid, str(uid))
+        else:
+            uid = username_ids.get(raw)
+            target_username = raw
+    else:
+        await update.message.reply_text("Кого разбанить? Напиши /unban @username или /unban id")
+        return
+    if uid is None:
+        await update.message.reply_text("Не нашёл такого.")
+        return
+    banned_users.discard(uid)
+    ignored_forever.discard(uid)
+    await update.message.reply_text(random.choice([
+        f"Ладно, @{target_username} разбанен. Но я слежу.",
+        f"Разбанил @{target_username}. Пусть попробует ещё раз.",
+        f"@{target_username} снова в игре. Хаха.",
+    ]))
+
+
 async def show_chats(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_inger_username((update.effective_user.username or "").lower() if update.effective_user else ""):
         await update.message.reply_text("Не твоё дело.")
@@ -1789,6 +1856,8 @@ async def show_chats(update: Update, context: ContextTypes.DEFAULT_TYPE):
             tags.append("vouched")
         if cid in ignored_forever:
             tags.append("ignored")
+        if cid in banned_users:
+            tags.append("ban")
         if hate_remaining.get(cid, 0) > 0:
             tags.append(f"hate:{hate_remaining[cid]}")
         last_t = last_user_time.get(cid, 0)
@@ -1810,7 +1879,8 @@ async def show_chats(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if len(lines) > 40:
         text += f"\n... и ещё {len(lines) - 40}"
     await update.message.reply_text(text)
-    
+
+
 async def friend_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     try:
@@ -1879,6 +1949,10 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     sender = update.effective_user
     sender_id = sender.id if sender else None
+
+    if sender_id is not None and sender_id in banned_users:
+        return
+
     sender_name = "Unknown"
     sender_username = ""
     if sender:
@@ -2190,6 +2264,8 @@ def main():
     app.add_handler(CommandHandler("drunk", force_drunk))
     app.add_handler(CommandHandler("normal", force_normal))
     app.add_handler(CommandHandler("setfriend", force_friend))
+    app.add_handler(CommandHandler("ban", force_ban))
+    app.add_handler(CommandHandler("unban", force_unban))
     app.add_handler(CommandHandler("chats", show_chats))
     app.add_handler(CallbackQueryHandler(friend_callback, pattern="^friend_"))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, chat))
