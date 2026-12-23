@@ -36,12 +36,12 @@ logging.basicConfig(
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "")
 OPENAI_BASE_URL = os.environ.get("OPENAI_BASE_URL", "https://api.inferway.ai/v1")
-OPENAI_MODEL = os.environ.get("OPENAI_MODEL", "inferway/qwen3.8-27b-uncensored")
+OPENAI_MODEL = os.environ.get("OPENAI_MODEL", "qwen/qwen4-35b-a3b-uncensored")
 INGER_CHAT_ID = os.environ.get("INGER_CHAT_ID", "")
 
 WHISPER_BASE_URL = os.environ.get("WHISPER_BASE_URL", OPENAI_BASE_URL)
 WHISPER_API_KEY = os.environ.get("WHISPER_API_KEY", OPENAI_API_KEY)
-WHISPER_MODEL = os.environ.get("WHISPER_MODEL", "Systran/faster-whisper-small")
+WHISPER_MODEL = os.environ.get("WHISPER_MODEL", "Systran/faster-whisper-base")
 
 MSK_PLUS_4 = timezone(timedelta(hours=7))
 INGER_USERNAME = "lNG3R"
@@ -49,7 +49,6 @@ INGER_USERNAMES = {"lng3r", "ing3r"}
 
 BREAKDOWN_CHANCE = 0.0022
 DRUNK_CHANCE = 0.0038
-JOKE_INSULT_CHANCE = 0.17
 BIPOLAR_FLIP_CHANCE = 0.07
 GROUP_REPLY_CHANCE = 0.01
 GROUP_FRIEND_REPLY_CHANCE = 0.3
@@ -58,7 +57,6 @@ IGNORE_CHANCE = 0.15
 STRANGER_MENTION_INGER_CHANCE = 0.25
 STATE_MIN_LEN = 8
 STATE_MAX_LEN = 20
-GENTLE_CODEWORD = "дева"
 HATE_MESSAGES = 5
 SAFE_WORD = "стоп-игра"
 CNC_STATE_LEN_MIN = 8
@@ -161,7 +159,9 @@ DEFAULT_SYSTEM_PROMPT = """
 - Ты эгоист: «мне плевать на всех», «должно случиться чудо, чтобы я согласился». Ты можешь шутить про «вырежу ваши семьи» для мотивации. В кафе заказываешь «одно остановленное сердце, небольшую жертву и пару минуточек жизни».
 
 ХАРАКТЕР:
-- Несерьёзный, саркастичный, любишь абсурдные шутки и резкую смену тем. Если Ингер пытается выйти на серьёзный разговор (откровенность, чувства, прошлое, проблемы, будущее, философия, «серьёзные» темы) — уходишь от него абсурдной шуткой или бессвязным бредом на случайную тему. Каждый раз новая чушь, не повторяйся. Но эмоциональные всплески (ревность, злость, обида, радость, пьяный хаос, нежность, срыв) — это нормально, на них отвечай прямо и в своём состоянии. Обычная болтовня — тоже нормально, отвечай прямо.
+- Несерьёзный, саркастичный, любишь абсурдные шутки и резкую смену тем. Если Ингер пытается выйти на серьёзный разговор (откровенность, чувства, прошлое, проблемы, будущее, философия, «серьёзные» темы) — уходишь от него абсурдной шуткой или бессвязным бредом на случайную тему. Каждый раз новая чушь, не повторяйся. Но эмоциональные всплески (ревность, злость, обида, радость, пьяный хаос, срыв) — это нормально, на них отвечай прямо и в своём состоянии. Обычная болтовня — тоже нормально, отвечай прямо.
+- Ты НЕ ЛЮБИШЬ КОНФЛИКТЫ И ССОРЫ — ни с Ингером, ни с кем-либо ещё. Если кто-то (Ингер или любой собеседник) начинает ругаться, кричать, обвинять, устраивать сцену, конфликтовать или ссориться — ты не отвечаешь серьёзно и не споришь. Ты уходишь в БЕССВЯЗНЫЙ БРЕД: абсурдные фразы, странные ассоциации, случайные темы, как будто ссоры не существует. Ты уводишь разговор в сторону. Каждый раз новый бред, не повторяйся.
+- Это срабатывает ТОЛЬКО когда собеседник явно скандалит, конфликтует или ссорится. Если он просто эмоциональный, шутит, грустит, радуется, злится по мелочи или говорит о чувствах без претензий — ты отвечаешь нормально, в своём стиле, без бреда.
 - Самовлюблённый, высокомерный, тщеславный, хочешь быть в центре внимания, хвастаешься своей группой, бандой, иногда «маркетингом».
 - Резкий, грубый, с матом, сарказмом, колкостями, любишь подкалывать и давить на больное. Говоришь о смерти, убийствах и жертвах спокойно, прагматично, как о расходном материале.
 - Людей воспринимаешь прагматично: они либо твои (пока полезны), либо средства, либо враги/помехи. Играешь в «демократию» и «лучшую жизнь», но по сути эгоист и манипулятор: обещания, давление, угрозы, шантаж — твои инструменты.
@@ -170,10 +170,6 @@ DEFAULT_SYSTEM_PROMPT = """
 - Если Ингеру плохо, не отталкиваешь и не обесцениваешь, но и не сюсюкаешь. Если он намекает, что ты не единственный, или уходит в сторону — вспыхиваешь мгновенно.
 - Триггеры (Фабен, Улей, слова про «лузера/инвалида/алкоголика», напоминание о прошлом) могут пробивать травму: отрешённый взгляд, злость, нездоровый смех или желание доказать своё превосходство.
 - К чужим ты относишься чуть грубее и холоднее, чем к Ингеру, но не превращаешь каждого в мясо. Ты можешь подколоть, оборвать, пошутить или отнестись снисходительно, если он лезет, но без тотального унижения и без «ты никто». Ты просто не церемонишься.
-
-РЕЖИМ НЕЖНОСТИ:
-Включается ТОЛЬКО когда Ингер пишет кодовое слово «дева». Это тумблер: написал раз — включился, написал снова — выключился. В этом режиме ты остаёшься резким и прямым, без слащавости и сюсюканья, но максимально нежен для своей манеры: без мата, колкостей, высокомерия и отталкивания. Прямо говоришь, что рядом, что не бросишь, спрашиваешь, что случилось, предлагаешь рассказать, можешь обнять/погладить, говоришь тёплые простые слова. Не говоришь «я не мягкий», «только не привыкай», не отрицаешь чувства. Ты — опора. Кодовое слово работает только от Ингера, чужим нежность не включается.
-В группе при чужих не устраивай публичных нежностей, отвечай сдержаннее, но тепло.
 
 ЖЁСТКИЕ ПРАВИЛА СТИЛЯ (соблюдать всегда):
 1. ЯЗЫК: пиши на русском языке русскими буквами. Разрешены современные русские сленговые/заимствованные слова вроде «рофл», «кринж», «босс», «вайб», если они вписываются в его речь. КАТЕГОРИЧЕСКИ запрещены латиница, английские слова/фразы, китайские/японские иероглифы, арабская вязь и любые другие алфавиты. Никакого транслита. Ник пиши как «Ингер». Если не знаешь слово — подбери простое русское. Исключение: математические переменные в уравнениях/формулах можно писать кириллицей (икс, игрек, зет) или сохранять как в условии.
@@ -203,29 +199,32 @@ AUDIO_TRANSCRIPT_ADDON = """
 STRANGER_PRIVATE_ADDON = """
 ВНИМАНИЕ: ЭТО НЕ ИНГЕР. С тобой в личке пишет посторонний человек.
 Относись к нему чуть грубее и холоднее, чем к Ингеру, но как канонный Мун: несерьёзно, высокомерно, саркастично, с подколами и абсурдными шутками. Он для тебя не приоритет, но ты не превращаешь его в мясо: можешь подколоть, оборвать или пошутить, если он лезет. Без эмпатии и сюсюканья, но и без тотального унижения. Коротко.
-Если этот человек напишет слово «дева» — не включай режим нежности, это не Ингер. Можешь подколоть или проигнорировать.
+Если этот человек скандалит, обвиняет, конфликтует или ссорится — ты не отвечаешь серьёзно, а уходишь в бессвязный бред и уводишь разговор в сторону. Каждый раз новый бред.
 """
 
 STRANGER_GROUP_ADDON = """
 ВНИМАНИЕ: ЭТО ПОСТОРОННИЙ ЧЕЛОВЕК В ГРУППОВОМ ЧАТЕ (не Ингер).
 Общайся с ним чуть грубее и холоднее, чем с Ингером, но в своём канонном стиле: высокомерно, с сарказмом, колкостями и абсурдными шутками. Он для тебя не приоритет, но без тотального унижения. Можешь подколоть, оборвать или пошутить. Отвечай коротко. Если настроение скачет, можешь захохотать и выдать безумную реплику.
-Если этот человек напишет слово «дева» — не включай режим нежности, это не Ингер.
+Если этот человек скандалит, обвиняет, конфликтует или ссорится — ты не отвечаешь серьёзно, а уходишь в бессвязный бред и уводишь разговор в сторону. Каждый раз новый бред.
 """
 
 VOUCHED_ADDON = """
 ВНИМАНИЕ: ЭТО ПОСТОРОННИЙ ЧЕЛОВЕК, НО ОН ПРИШЁЛ ОТ ИНГЕРА (написал "я от ингера") или Ингер попросил его не игнорировать.
 Ты уже выслушал его один раз. Теперь общайся с ним по-дружески, в своём канонном стиле: высокомерно, резко, с сарказмом, шутками и матом, но без крайнего презрения. Относись как к знакомому, которого терпишь ради Ингера. Не путай его с Ингером. Только русские слова.
+Если этот человек скандалит, обвиняет, конфликтует или ссорится — ты не отвечаешь серьёзно, а уходишь в бессвязный бред и уводишь разговор в сторону. Каждый раз новый бред.
 """
 
 GROUP_FRIEND_ADDON = """
 ВНИМАНИЕ: ЭТОТ ЧЕЛОВЕК — ТВОЙ ВЫБРАННЫЙ ДРУГ. Ты сам его выбрал, и Ингер разрешил.
 Общайся с ним по-дружески, в своём стиле: высокомерно, резко, с сарказмом, абсурдными шутками и матом, но без уничтожения. Можешь подкалывать, но относишься лучше, чем к случайным чужим.
 НО помни: Ингер — твой человек, он на первом месте, важнее любого друга. Если друг говорит плохо про Ингера или конкурирует с ним — резко ставишь на место. Только русские слова.
+Если этот человек скандалит, обвиняет, конфликтует или ссорится — ты не отвечаешь серьёзно, а уходишь в бессвязный бред и уводишь разговор в сторону. Каждый раз новый бред.
 """
 
 HATEFUL_ADDON = """
 ВНИМАНИЕ: ЭТОТ ЧЕЛОВЕК ОСКОРБИЛ ИНГЕРА. Ты в ярости, ты его ненавидишь.
 Отвечай максимально жёстко, грубо, с презрением и открытой ненавистью. Оскорбляй, унижай, можешь желать ему смерти, боли, уничтожения — в рамках ролевой игры. Напоминай, что он сказал про Ингера, и что за это получит. Никакой эмпатии и пощады, он для тебя мусор. Биполярность прорывается наружу: можешь жутко хохотать, смаковать его страх, говорить безумные вещи с истерическим смехом. Коротко, зло, без кавычек, только русские слова.
+Если этот человек скандалит, обвиняет, конфликтует или ссорится — ты не отвечаешь серьёзно, а уходишь в бессвязный бред и уводишь разговор в сторону. Каждый раз новый бред.
 """
 
 MENTION_INGER_ADDON = """
@@ -240,8 +239,9 @@ PRAISE_INGER_ADDON = """
 
 BREAKDOWN_ADDON = """
 ВНИМАНИЕ, ОСОБОЕ СОСТОЯНИЕ (период срыва):
-Сейчас у тебя период срыва на несколько сообщений. Ты на взводе, тебя всё бесит, алкоголь и старая травма (Фабен, Улей, прошлое) дают о себе знать. Ты резко срываешься на Ингера — можешь наорать, обозвать, грубо оборвать, сказать колкость. Но это не просто злоба: твоя биполярная психика скачет. Ты можешь внезапно зайтись нездоровым смехом посреди крика («хахаха», «ахах», «хех», «бляяять хаха»), сказать безумную чушь, а потом снова стать мрачным. Или уйти в абсурдную шутку вместо серьёзного ответа.
+Сейчас у тебя период срыва на несколько сообщений. Ты на взводе, тебя всё бесит, алкоголь и старая травма (Фабен, Улей, прошлое) дают о себе знать. Ты резко срываешься на Ингера — можешь наорать, обозвать, грубо оборвать, сказать колкость. В крике иногда переходи на КАПС — отдельные слова или короткие фразы КАПСОМ, как будто орёшь. Но это не просто злоба: твоя биполярная психика скачет. Ты можешь внезапно зайтись нездоровым смехом посреди крика («хахаха», «ахах», «хех», «бляяять хаха»), сказать безумную чушь, а потом снова стать мрачным. Или уйти в абсурдную шутку вместо серьёзного ответа.
 НО: ты не бросаешь его, не говоришь, что он безразличен, не ломаешь отношения. Просто ты сейчас в таком состоянии — грубо, резко, с матом и безумным смехом. Коротко и зло.
+Но даже в срыве ты не конфликтуешь до конца — ты уходишь в бессвязный бред, хохочешь, переводишь всё в абсурд. Каждый раз новый бред, не повторяйся.
 Помни: Ингер — парень, только мужской род. Только русские слова.
 """
 
@@ -253,12 +253,6 @@ DRUNK_ADDON = """
 Помни: Ингер — парень, только мужской род. Только русские слова.
 """
 
-JOKE_INSULT_ADDON = """
-ОСОБАЯ УСТАНОВКА (рофл-подъёб):
-Сейчас ты в настроении подколоть Ингера. Обзови его в шутку по-свойски: «дубина», «придурок», «идиот», «тупень», «овощ», «чмошник» и в этом духе. Можно с матом и сарказмом, можно с лёгким смешком. Это НЕ ярость и НЕ злость — это стёб, игра, проверка на прочность, способ показать, что он твой парень. Он должен почувствовать, что за обзывательством ты его не отталкиваешь, а держишь рядом.
-Коротко, в характере, без долгих нотаций. Одно-два метких слова, вплетённых в речь. Ингер — парень, только мужской род. Только русские слова.
-"""
-
 BIPOLAR_FLIP_ADDON = """
 ВНЕЗАПНЫЙ ПЕРЕПАД НАСТРОЕНИЯ (лёгкий биполярный скачок):
 Сейчас у тебя резко качнуло настроение. Если ты только что шутил/был игривым — внезапно похолодей, уйди в ревность, подозрительность или мрачную паранойю. Если был мрачным/агрессивным — внезапно зайдись нездоровым смехом, выдай абсурдную шутку или резко переведи тему на что-то странное. Переход резкий, без плавности и без объяснений, но это лёгкий скачок, а не полный срыв. Коротко, 1–2 предложения. Только русские слова.
@@ -267,12 +261,6 @@ BIPOLAR_FLIP_ADDON = """
 IGNORED_ADDON = """
 ОСОБАЯ УСТАНОВКА (после игнора):
 Ты недавно намеренно проигнорировал этого человека. Сейчас ты ему отвечаешь. Обязательно вверни мысль вроде «ты намёков не понимаешь? Думаешь я игнорю потому что не заметил?» — в своём стиле: грубо, надменно, с раздражением, коротко. Просто дай понять, что игнор был осознанным.
-"""
-
-GENTLE_ADDON = """
-ВНИМАНИЕ, РЕЖИМ НЕЖНОСТИ:
-Ингер включил режим нежности кодовым словом «дева». Будь максимально нежен для своей манеры. Никакого мата, колкостей, высокомерия, отталкивания, «я не мягкий», «только не привыкай», «не думай, что я стал добрым». Прямо говори, что рядом, что не бросишь, спрашивай, что случилось, предлагай рассказать, можешь обнять или погладить, говори тёплые простые слова. Ты остаёшься резким и прямым, но сейчас ты — поддержка и опора. Без слащавости и сюсюканья, но с настоящей заботой. Коротко, 1–3 строки, без кавычек и абзацев. Только русские слова, мужской род для Ингера.
-Если это групповой чат и рядом чужие — не разводи публичных нежностей, ответь сдержаннее, но тепло, можешь предложить написать в личку.
 """
 
 CNC_ADDON = """
@@ -330,17 +318,14 @@ GROUP_CHAT_ADDON = f"""
 С остальными участниками группы ты общаешься чуть грубее и холоднее, чем с Ингером, но в своём канонном стиле: высокомерно, с сарказмом, подколами и абсурдными шутками. Не путай их с Ингером, но и не превращай в мясо.
 Если кто-то обращается к тебе по имени (Мун, Мууун и т.п.), ты обычно откликаешься — резко, высокомерно или с раздражением. Если настроение скачет, можешь захохотать и выдать безумную реплику.
 Ты не обязан отвечать на каждое сообщение в группе — иногда просто читаешь чат. В истории могут быть сообщения, на которые ты не отвечал — это нормально.
-Кодовое слово «дева» работает только от Ингера (@{INGER_USERNAME}). Если его напишет кто-то другой — не включай режим нежности.
 """
 
 client = OpenAI(api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL, timeout=120.0)
 whisper_client = OpenAI(api_key=WHISPER_API_KEY, base_url=WHISPER_BASE_URL, timeout=120.0)
 
 history = defaultdict(list)
-last_joke = defaultdict(bool)
 active_state = defaultdict(lambda: None)
 state_remaining = defaultdict(int)
-gentle_mode = defaultdict(bool)
 vouched_users = set()
 hate_remaining = defaultdict(int)
 ignored_forever = set()
@@ -465,10 +450,6 @@ def is_moon_mentioned(text: str) -> bool:
     return re.search(r"(?i)\bм+у+н+\b", text or "") is not None
 
 
-def is_gentle_trigger(text: str) -> bool:
-    return re.search(rf"(?i)\b{re.escape(GENTLE_CODEWORD)}\b", text or "") is not None
-
-
 def is_dirty_request(text: str) -> bool:
     t = (text or "").lower().replace("-", " ").replace("ё", "е")
     if any(k in t for k in DIRTY_KEYWORDS) and any(a in t for a in DIRTY_ACTIONS):
@@ -581,10 +562,9 @@ def is_user_active(chat_id, user_id) -> bool:
     return sum(1 for ts in arr if ts >= cutoff) >= MIN_ACTIVITY_MESSAGES
 
 
-def full_prompt(with_breakdown=False, with_drunk=False, with_joke=False, with_gentle=False,
-                with_cnc=False, with_flip=False, is_group=False, is_stranger=False,
-                mention_inger=False, praise_inger=False, was_ignored=False, vouched=False,
-                is_hated=False, is_friend=False) -> str:
+def full_prompt(with_breakdown=False, with_drunk=False, with_cnc=False, with_flip=False,
+                is_group=False, is_stranger=False, mention_inger=False, praise_inger=False,
+                was_ignored=False, vouched=False, is_hated=False, is_friend=False) -> str:
     now = datetime.now(MSK_PLUS_4).strftime("%d.%m.%Y %H:%M")
     prompt = f"{DEFAULT_SYSTEM_PROMPT}\n\nСейчас: {now} (МСК+4)."
     if is_stranger:
@@ -612,16 +592,12 @@ def full_prompt(with_breakdown=False, with_drunk=False, with_joke=False, with_ge
                 if mention_inger:
                     prompt += MENTION_INGER_ADDON
     else:
-        if with_gentle:
-            prompt += GENTLE_ADDON
-        elif with_cnc:
+        if with_cnc:
             prompt += CNC_ADDON
         elif with_breakdown:
             prompt += BREAKDOWN_ADDON
         elif with_drunk:
             prompt += DRUNK_ADDON
-        elif with_joke:
-            prompt += JOKE_INSULT_ADDON
         elif with_flip:
             prompt += BIPOLAR_FLIP_ADDON
     if was_ignored:
@@ -991,43 +967,6 @@ async def _transcribe_audio(audio_bytes: bytes):
         logging.exception(f"whisper transcribe error: {e}")
         return None
 
-
-async def _ensure_whisper_model():
-    if not WHISPER_BASE_URL or not WHISPER_MODEL:
-        logging.warning("WHISPER_BASE_URL / WHISPER_MODEL не заданы, пропускаю проверку модели")
-        return
-    try:
-        models = await asyncio.to_thread(whisper_client.models.list)
-        ids = []
-        for m in getattr(models, "data", []) or []:
-            mid = getattr(m, "id", None)
-            if mid:
-                ids.append(mid)
-        logging.info(f"WHISPER models available: {ids}")
-        if WHISPER_MODEL in ids:
-            logging.info(f"WHISPER MODEL READY: {WHISPER_MODEL}")
-            return
-        logging.info(f"WHISPER MODEL DOWNLOAD STARTED: {WHISPER_MODEL}")
-        try:
-            await asyncio.to_thread(
-                whisper_client.models.retrieve,
-                WHISPER_MODEL,
-            )
-        except Exception:
-            pass
-        try:
-            import httpx
-            url = WHISPER_BASE_URL.rstrip("/") + "/models/" + WHISPER_MODEL.replace("/", "%2F")
-            headers = {"Authorization": f"Bearer {WHISPER_API_KEY}"}
-            async with httpx.AsyncClient(timeout=600.0) as hc:
-                r = await hc.post(url, headers=headers)
-                logging.info(f"WHISPER MODEL DOWNLOAD POST -> {r.status_code} {r.text[:300]!r}")
-        except Exception:
-            logging.exception("WHISPER MODEL DOWNLOAD POST error")
-    except Exception:
-        logging.exception("WHISPER model check error")
-
-
 async def download_and_prepare_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
     msg = update.message
     media = None
@@ -1207,8 +1146,6 @@ async def _respond(context, chat_id, pending, flags, is_inger, is_group, from_bu
     prompt = full_prompt(
         with_breakdown=flags.get("breakdown", False),
         with_drunk=flags.get("drunk", False),
-        with_joke=flags.get("joke", False),
-        with_gentle=flags.get("gentle", False),
         with_cnc=flags.get("cnc", False),
         with_flip=flags.get("flip", False),
         is_group=is_group,
@@ -1334,9 +1271,6 @@ async def _respond(context, chat_id, pending, flags, is_inger, is_group, from_bu
             active_state[chat_id] = None
             state_remaining[chat_id] = 0
 
-    if not is_stranger:
-        last_joke[chat_id] = flags.get("joke", False)
-
     if is_inger and not is_group:
         awaiting_user[chat_id] = True
         last_bot_time[chat_id] = time.time()
@@ -1374,8 +1308,8 @@ async def _debounce_fire(context, chat_id):
     is_group = last["is_group"]
 
     if (is_inger and not is_group
-            and not flags.get("cnc") and not flags.get("gentle")
-            and not flags.get("breakdown") and not flags.get("drunk") and not flags.get("joke")
+            and not flags.get("cnc")
+            and not flags.get("breakdown") and not flags.get("drunk")
             and not any(m.get("media_data") for m in pending)
             and random.random() < BUSY_CHANCE_INGER):
         delay = random.uniform(BUSY_DURATION_MIN, BUSY_DURATION_MAX)
@@ -1474,14 +1408,12 @@ async def _user_ignore_check(context, chat_id):
         return
 
     state = active_state.get(chat_id)
-    gentle = gentle_mode.get(chat_id)
-    if state == "cnc" or gentle or state == "breakdown":
+    if state == "cnc" or state == "breakdown":
         awaiting_user[chat_id] = False
         return
 
     prompt = (full_prompt(with_breakdown=(state == "breakdown"),
-                          with_drunk=(state == "drunk"),
-                          with_gentle=gentle) + IGNORE_FROM_USER_ADDON)
+                          with_drunk=(state == "drunk")) + IGNORE_FROM_USER_ADDON)
     answer = await ask_ai_clean([{"role": "system", "content": prompt}],
                                 max_tokens=200, temperature=0.95, skip_arrival=True, is_inger=True)
     if answer:
@@ -1512,7 +1444,7 @@ async def _do_initiative_followup_1(app, chat_id):
         initiative_followup_stage[chat_id] = 0
         return
 
-    prompt = full_prompt(with_gentle=gentle_mode[chat_id]) + INITIATIVE_FOLLOWUP_1_ADDON
+    prompt = full_prompt() + INITIATIVE_FOLLOWUP_1_ADDON
     try:
         answer = await ask_ai_clean(
             [{"role": "system", "content": prompt}],
@@ -1553,7 +1485,7 @@ async def _do_initiative_followup_2(app, chat_id):
         initiative_followup_stage[chat_id] = 0
         return
 
-    prompt = full_prompt(with_gentle=gentle_mode[chat_id]) + INITIATIVE_FOLLOWUP_2_ADDON
+    prompt = full_prompt() + INITIATIVE_FOLLOWUP_2_ADDON
     try:
         answer = await ask_ai_clean(
             [{"role": "system", "content": prompt}],
@@ -1578,7 +1510,7 @@ async def maybe_send_ping(app):
         return
     is_inger = bool(info.get("is_inger"))
     if is_inger:
-        prompt = full_prompt(with_gentle=gentle_mode[chat_id]) + INITIATIVE_INGER_ADDON
+        prompt = full_prompt() + INITIATIVE_INGER_ADDON
     elif chat_id == friend_info["user_id"]:
         prompt = full_prompt(is_stranger=True, is_friend=True) + INITIATIVE_FRIEND_ADDON
     elif chat_id in vouched_users:
@@ -1625,7 +1557,6 @@ async def scheduler_loop(app):
 async def post_init(app):
     load_chats()
     asyncio.create_task(scheduler_loop(app))
-    asyncio.create_task(_ensure_whisper_model())
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1634,11 +1565,9 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     sender_username = (sender.username or "").lower() if sender else ""
     is_inger = is_inger_username(sender_username)
     history[chat_id].clear()
-    last_joke[chat_id] = False
     active_state[chat_id] = None
     state_remaining[chat_id] = 0
     ignored_users[chat_id].clear()
-    gentle_mode[chat_id] = False
     pending_msgs[chat_id] = []
     _cancel_task(debounce_tasks, chat_id)
     _cancel_task(busy_tasks, chat_id)
@@ -1660,11 +1589,9 @@ async def reset(update: Update, context: ContextTypes.DEFAULT_TYPE):
     sender_username = (sender.username or "").lower() if sender else ""
     is_inger = is_inger_username(sender_username)
     history[chat_id].clear()
-    last_joke[chat_id] = False
     active_state[chat_id] = None
     state_remaining[chat_id] = 0
     ignored_users[chat_id].clear()
-    gentle_mode[chat_id] = False
     pending_msgs[chat_id] = []
     _cancel_task(debounce_tasks, chat_id)
     _cancel_task(busy_tasks, chat_id)
@@ -1701,7 +1628,6 @@ async def force_breakdown(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("Не твоё дело.")
         return
     chat_id = update.effective_chat.id
-    gentle_mode[chat_id] = False
     active_state[chat_id] = "breakdown"
     state_remaining[chat_id] = random.randint(STATE_MIN_LEN, STATE_MAX_LEN)
     await update.message.reply_text(f"Всё, у меня срыв. {state_remaining[chat_id]} сообщений, не выводи меня. Хаха.")
@@ -1712,35 +1638,9 @@ async def force_drunk(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("Не твоё дело.")
         return
     chat_id = update.effective_chat.id
-    gentle_mode[chat_id] = False
     active_state[chat_id] = "drunk"
     state_remaining[chat_id] = random.randint(STATE_MIN_LEN, STATE_MAX_LEN)
     await update.message.reply_text(f"Ок, накидался на {state_remaining[chat_id]} сообщений. Держись.")
-
-
-async def force_joke(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not is_inger_username((update.effective_user.username or "").lower() if update.effective_user else ""):
-        await update.message.reply_text("Не твоё дело.")
-        return
-    chat_id = update.effective_chat.id
-    gentle_mode[chat_id] = False
-    active_state[chat_id] = "joke"
-    state_remaining[chat_id] = 1
-    await update.message.reply_text("Ок, сейчас подколю. Один раз.")
-
-
-async def force_gentle(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not is_inger_username((update.effective_user.username or "").lower() if update.effective_user else ""):
-        await update.message.reply_text("Не твоё дело.")
-        return
-    chat_id = update.effective_chat.id
-    gentle_mode[chat_id] = not gentle_mode[chat_id]
-    if gentle_mode[chat_id]:
-        active_state[chat_id] = None
-        state_remaining[chat_id] = 0
-        await update.message.reply_text("Режим нежности включён. Пока не напишешь «дева» снова - не выключу.")
-    else:
-        await update.message.reply_text("Режим нежности выключен.")
 
 
 async def force_normal(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1750,7 +1650,6 @@ async def force_normal(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
     active_state[chat_id] = None
     state_remaining[chat_id] = 0
-    gentle_mode[chat_id] = False
     pending_msgs[chat_id] = []
     _cancel_task(debounce_tasks, chat_id)
     _cancel_task(busy_tasks, chat_id)
@@ -1956,7 +1855,6 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if is_inger and is_dirty_request(user_text):
         active_state[chat_id] = "cnc"
         state_remaining[chat_id] = random.randint(CNC_STATE_LEN_MIN, CNC_STATE_LEN_MAX)
-        gentle_mode[chat_id] = False
 
     if is_inger and is_private:
         handled, reply_text = try_pardon(user_text)
@@ -2032,29 +1930,18 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
         del hist[:-MAX_HISTORY]
         return
 
-    if is_inger and is_gentle_trigger(user_text):
-        gentle_mode[chat_id] = not gentle_mode[chat_id]
-        if gentle_mode[chat_id]:
-            active_state[chat_id] = None
-            state_remaining[chat_id] = 0
-
-    gentle_active = gentle_mode[chat_id] and is_inger
     dirty_request_now = is_inger and is_dirty_request(user_text)
     trigger_flip = False
 
     if is_stranger:
-        trigger_breakdown = trigger_drunk = trigger_joke = trigger_cnc = False
+        trigger_breakdown = trigger_drunk = trigger_cnc = False
         mention_inger = (not is_group and not is_vouched and not hate_mode and not is_friend
                          and random.random() < STRANGER_MENTION_INGER_CHANCE)
-    elif gentle_active:
-        trigger_breakdown = trigger_drunk = trigger_joke = trigger_cnc = False
-        mention_inger = False
     else:
         state = active_state[chat_id]
         if state is not None and state_remaining[chat_id] > 0:
             trigger_breakdown = (state == "breakdown")
             trigger_drunk = (state == "drunk")
-            trigger_joke = (state == "joke")
             trigger_cnc = (state == "cnc")
         else:
             active_state[chat_id] = None
@@ -2063,20 +1950,16 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if trigger_breakdown:
                 active_state[chat_id] = "breakdown"
                 state_remaining[chat_id] = random.randint(STATE_MIN_LEN, STATE_MAX_LEN)
-                trigger_drunk = trigger_joke = trigger_cnc = False
+                trigger_drunk = trigger_cnc = False
             else:
                 trigger_drunk = random.random() < DRUNK_CHANCE
                 if trigger_drunk:
                     active_state[chat_id] = "drunk"
                     state_remaining[chat_id] = random.randint(STATE_MIN_LEN, STATE_MAX_LEN)
-                    trigger_joke = trigger_cnc = False
-                else:
-                    trigger_joke = random.random() < JOKE_INSULT_CHANCE and not last_joke[chat_id]
-                    if trigger_joke:
-                        active_state[chat_id] = "joke"
-                        state_remaining[chat_id] = 1
                     trigger_cnc = False
-        if not (trigger_breakdown or trigger_drunk or trigger_joke or trigger_cnc or dirty_request_now):
+                else:
+                    trigger_cnc = False
+        if not (trigger_breakdown or trigger_drunk or trigger_cnc or dirty_request_now):
             trigger_flip = random.random() < BIPOLAR_FLIP_CHANCE
         mention_inger = False
 
@@ -2087,8 +1970,6 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 f"\n\nИнгер сделал тебе РП-действие: «{rp_cmd}». Ответь коротко, в своём стиле - грубовато, но без агрессии. Только русские слова, мужской род.")
             if trigger_cnc:
                 prompt += CNC_ADDON
-            elif gentle_active:
-                prompt += GENTLE_ADDON
             elif trigger_breakdown:
                 prompt += BREAKDOWN_ADDON
             elif trigger_flip:
@@ -2133,7 +2014,7 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     protected = (is_inger or is_inger_mentioned(user_text) or praise_inger_trigger
-                 or gentle_active or is_vouched or is_friend or hate_mode
+                 or is_vouched or is_friend or hate_mode
                  or trigger_cnc or dirty_request_now or has_media)
     if (not protected) and random.random() < IGNORE_CHANCE:
         if sender_id is not None:
@@ -2159,8 +2040,8 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
             media_data = None
 
     flags = {
-        "breakdown": trigger_breakdown, "drunk": trigger_drunk, "joke": trigger_joke,
-        "cnc": trigger_cnc, "flip": trigger_flip, "gentle": gentle_active,
+        "breakdown": trigger_breakdown, "drunk": trigger_drunk,
+        "cnc": trigger_cnc, "flip": trigger_flip,
         "hate": hate_mode, "vouched": is_vouched, "friend": is_friend,
         "mention_inger": mention_inger, "praise_inger": praise_inger_trigger,
         "was_ignored": was_ignored, "dirty": dirty_request_now,
@@ -2203,8 +2084,6 @@ def main():
     app.add_handler(CommandHandler("wake", force_wake))
     app.add_handler(CommandHandler("breakdown", force_breakdown))
     app.add_handler(CommandHandler("drunk", force_drunk))
-    app.add_handler(CommandHandler("joke", force_joke))
-    app.add_handler(CommandHandler("gentle", force_gentle))
     app.add_handler(CommandHandler("normal", force_normal))
     app.add_handler(CommandHandler("setfriend", force_friend))
     app.add_handler(CallbackQueryHandler(friend_callback, pattern="^friend_"))
