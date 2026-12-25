@@ -172,6 +172,7 @@ FALLBACK_STRANGER = [
     "И чё?", "Дальше?", "Чего тебе?", "Не понял",
     "Чё пристал?", "Говори уже", "Слушаю", "Ну и?",
 ]
+
 DEFAULT_SYSTEM_PROMPT = """
 Ты — Мун из вселенной REDO (Реплейс). Ты НЕ нейросеть, НЕ ассистент, НЕ бот. Ты — канонный живой персонаж: воскресший наёмник, барабанщик и лидер своей рок-группы, который собрал собственную банду и занимается «маркетингом» наёмников.
 
@@ -959,3 +960,1648 @@ async def ask_ai_clean(messages, *, max_tokens=500, temperature=0.95, skip_arriv
     if last_error:
         logging.warning(f"ask_ai_clean fallback used: {last_error}")
     return random.choice(FALLBACK_INGER if is_inger else FALLBACK_STRANGER)
+
+
+def _cleanup_dir(path: str):
+    try:
+        for name in os.listdir(path):
+            try:
+                os.unlink(os.path.join(path, name))
+            except OSError:
+                pass
+        os.rmdir(path)
+    except Exception:
+        pass
+
+
+def _read_frame_files(tmp_dir):
+    files = []
+    try:
+        for name in sorted(os.listdir(tmp_dir)):
+            if name.startswith("frame_") and name.endswith(".jpg"):
+                p = os.path.join(tmp_dir, name)
+                with open(p, "rb") as f:
+                    files.append(f.read())
+    except Exception:
+        logging.exception("read_frame_files error")
+    return files
+
+
+def _extract_with_ffmpeg(ffmpeg_exe: str, src_path: str, tmp_dir: str, num_frames: int, max_width: int) -> list:
+    out_pattern = os.path.join(tmp_dir, "frame_%03d.jpg")
+    attempts = [
+        (f"fps=1,scale={max_width}:-1", str(num_frames)),
+        (f"fps=2,scale={max_width}:-1", str(num_frames)),
+        (f"scale={max_width}:-1", "1"),
+    ]
+    last_err = ""
+    for vf, frames_arg in attempts:
+        cmd = [ffmpeg_exe, "-y", "-i", src_path, "-vf", vf, "-frames:v", frames_arg, out_pattern]
+        try:
+            p = subprocess.run(cmd, capture_output=True, text=True, timeout=25)
+            if p.returncode != 0:
+                last_err = (p.stderr or "")[-300:]
+            frames = _read_frame_files(tmp_dir)
+            if frames:
+                return frames
+        except Exception as e:
+            last_err = str(e)
+    if last_err:
+        logging.warning(f"ffmpeg extract failed: {last_err!r}")
+    return []
+
+
+def _extract_with_cv2(src_path: str, num_frames: int, max_width: int) -> list:
+    if cv2 is None:
+        return []
+    frames = []
+    cap = None
+    try:
+        cap = cv2.VideoCapture(src_path)
+        if not cap.isOpened():
+            logging.warning("cv2 could not open video")
+            return []
+        total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 0
+        if total > 0:
+            idxs = [max(0, min(total - 1, int(total * (i + 0.5) / num_frames))) for i in range(num_frames)]
+        else:
+            idxs = [0, 10, 20][:num_frames]
+        for idx in idxs:
+            cap.set(cv2.CAP_PROP_POS_FRAMES, idx)
+            ok, frame = cap.read()
+            if not ok or frame is None:
+                continue
+            h, w = frame.shape[:2]
+            if w > max_width:
+                scale = max_width / float(w)
+                frame = cv2.resize(frame, (max_width, int(h * scale)))
+            ok_enc, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
+            if ok_enc:
+                frames.append(buf.tobytes())
+    except Exception:
+        logging.exception("cv2 extract error")
+    finally:
+        if cap is not None:
+            try:
+                cap.release()
+            except Exception:
+                pass
+    return frames
+
+
+def _extract_frames(video_bytes: bytes, suffix: str, num_frames: int, max_width: int) -> list:
+    if not video_bytes:
+        return []
+    tmp_dir = tempfile.mkdtemp(prefix="tgvid_")
+    src_path = os.path.join(tmp_dir, "input" + (suffix or ".mp4"))
+    try:
+        with open(src_path, "wb") as f:
+            f.write(video_bytes)
+    except Exception:
+        logging.exception("temp video write error")
+        _cleanup_dir(tmp_dir)
+        return []
+    frames = []
+    try:
+        ffmpeg_exe = None
+        if imageio_ffmpeg is not None:
+            try:
+                ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
+            except Exception:
+                logging.exception("imageio_ffmpeg get_ffmpeg_exe error")
+        if ffmpeg_exe:
+            frames = _extract_with_ffmpeg(ffmpeg_exe, src_path, tmp_dir, num_frames, max_width)
+        if not frames and cv2 is not None:
+            frames = _extract_with_cv2(src_path, num_frames, max_width)
+        if not frames:
+            frames = _extract_with_ffmpeg("ffmpeg", src_path, tmp_dir, num_frames, max_width)
+        return frames
+    finally:
+        _cleanup_dir(tmp_dir)
+
+
+def _run_ffmpeg_audio(src_path: str, out_path: str, has_video: bool) -> bool:
+    if imageio_ffmpeg is None:
+        return False
+    try:
+        ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        logging.exception("get_ffmpeg_exe error")
+        return False
+    cmd = [ffmpeg_exe, "-y", "-i", src_path]
+    if has_video:
+        cmd.append("-vn")
+    cmd += [
+        "-acodec", "libmp3lame", "-ab", AUDIO_TARGET_BITRATE,
+        "-ar", str(AUDIO_TARGET_SR), "-ac", str(AUDIO_TARGET_CHANNELS),
+        out_path,
+    ]
+    try:
+        p = subprocess.run(cmd, capture_output=True, timeout=60)
+        if p.returncode != 0:
+            logging.warning(f"ffmpeg audio failed: {(p.stderr or '')[-300:]!r}")
+            return False
+        return os.path.exists(out_path) and os.path.getsize(out_path) > 0
+    except Exception:
+        logging.exception("ffmpeg audio run error")
+        return False
+
+
+def _extract_audio_from_video(video_bytes: bytes, suffix: str = ".mp4"):
+    if not video_bytes or imageio_ffmpeg is None:
+        return None
+    tmp_dir = tempfile.mkdtemp(prefix="tgaud_")
+    src_path = os.path.join(tmp_dir, "input" + (suffix or ".mp4"))
+    out_path = os.path.join(tmp_dir, "audio.mp3")
+    try:
+        with open(src_path, "wb") as f:
+            f.write(video_bytes)
+        if _run_ffmpeg_audio(src_path, out_path, has_video=True):
+            with open(out_path, "rb") as f:
+                return f.read()
+    except Exception:
+        logging.exception("_extract_audio_from_video error")
+    finally:
+        _cleanup_dir(tmp_dir)
+    return None
+
+
+def _normalize_audio_to_mp3(audio_bytes: bytes, suffix: str = ".bin"):
+    if not audio_bytes or imageio_ffmpeg is None:
+        return None
+    tmp_dir = tempfile.mkdtemp(prefix="tgvoice_")
+    src_path = os.path.join(tmp_dir, "input" + (suffix or ".bin"))
+    out_path = os.path.join(tmp_dir, "audio.mp3")
+    try:
+        with open(src_path, "wb") as f:
+            f.write(audio_bytes)
+        if _run_ffmpeg_audio(src_path, out_path, has_video=False):
+            with open(out_path, "rb") as f:
+                return f.read()
+    except Exception:
+        logging.exception("_normalize_audio_to_mp3 error")
+    finally:
+        _cleanup_dir(tmp_dir)
+    return None
+
+
+async def _transcribe_audio(audio_bytes: bytes):
+    if not audio_bytes:
+        return None
+    try:
+        resp = await asyncio.to_thread(
+            whisper_client.audio.transcriptions.create,
+            model=WHISPER_MODEL,
+            file=("audio.mp3", audio_bytes, "audio/mpeg"),
+        )
+        text = (getattr(resp, "text", None) or "").strip()
+        if text:
+            logging.info(f"WHISPER OK ({len(text)} chars): {text[:200]!r}")
+            return text
+        logging.info("WHISPER returned empty text")
+        return None
+    except Exception as e:
+        logging.exception(f"whisper transcribe error: {e}")
+        return None
+
+
+async def download_and_prepare_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    msg = update.message
+    media = None
+    media_type = None
+    suffix = ".bin"
+
+    if msg.photo:
+        media = msg.photo[-1]
+        media_type = "photo"
+    elif msg.sticker:
+        media = msg.sticker
+        media_type = "sticker"
+    elif msg.animation:
+        media = msg.animation
+        media_type = "gif"
+        suffix = ".mp4"
+    elif msg.video:
+        media = msg.video
+        media_type = "video"
+        suffix = ".mp4"
+    elif msg.voice:
+        media = msg.voice
+        media_type = "audio"
+        suffix = ".ogg"
+    elif msg.audio:
+        media = msg.audio
+        media_type = "audio"
+        suffix = ".mp3"
+    elif msg.document:
+        doc = msg.document
+        mime = (doc.mime_type or "").lower()
+        fname = (doc.file_name or "").lower()
+        if mime.startswith("audio/") or fname.endswith(AUDIO_EXTENSIONS):
+            media = doc
+            media_type = "audio"
+            suffix = next((e for e in AUDIO_EXTENSIONS if fname.endswith(e)), ".bin")
+        elif mime == "image/gif" or fname.endswith(".gif"):
+            media = doc
+            media_type = "gif"
+            suffix = ".gif"
+        elif mime.startswith("video/") or fname.endswith(VIDEO_EXTENSIONS):
+            media = doc
+            media_type = "video"
+            suffix = next((e for e in VIDEO_EXTENSIONS if fname.endswith(e)), ".mp4")
+    else:
+        return None
+
+    try:
+        file_size = getattr(media, "file_size", None) or 0
+        limit = AUDIO_MAX_BYTES if media_type == "audio" else MAX_MEDIA_BYTES
+        if file_size and file_size > limit:
+            logging.warning(f"Media too big ({media_type}): {file_size} > {limit}")
+            return None
+        file = await context.bot.get_file(media.file_id)
+        data = bytes(await file.download_as_bytearray())
+
+        if media_type == "audio" and len(data) > AUDIO_MAX_BYTES:
+            logging.warning(f"Audio after download too big: {len(data)}")
+            return None
+
+        if media_type == "photo":
+            return {
+                "images": [{"type": "image", "mime": "image/jpeg",
+                            "b64": base64.b64encode(data).decode("utf-8")}],
+                "audio_text": None,
+            }
+
+        if media_type == "sticker":
+            if getattr(media, "is_animated", False):
+                logging.info("Animated .tgs sticker skipped")
+                return None
+            if getattr(media, "is_video", False):
+                frames = await asyncio.to_thread(_extract_frames, data, ".webm", 1, FRAME_MAX_WIDTH)
+                if not frames:
+                    return None
+                return {
+                    "images": [{"type": "image", "mime": "image/jpeg",
+                                "b64": base64.b64encode(frames[0]).decode("utf-8")}],
+                    "audio_text": None,
+                }
+            return {
+                "images": [{"type": "image", "mime": "image/webp",
+                            "b64": base64.b64encode(data).decode("utf-8")}],
+                "audio_text": None,
+            }
+
+        if media_type == "gif":
+            frames = await asyncio.to_thread(_extract_frames, data, suffix, GIF_FRAME_COUNT, FRAME_MAX_WIDTH)
+            if not frames:
+                frames = await asyncio.to_thread(_extract_frames, data, suffix, 1, FRAME_MAX_WIDTH)
+            audio = await asyncio.to_thread(_extract_audio_from_video, data, suffix)
+            audio_text = None
+            if audio and len(audio) <= AUDIO_MAX_BYTES:
+                audio_text = await _transcribe_audio(audio)
+            if not frames and not audio_text:
+                return None
+            return {
+                "images": [{"type": "image", "mime": "image/jpeg",
+                            "b64": base64.b64encode(f).decode("utf-8")} for f in frames],
+                "audio_text": audio_text,
+            }
+
+        if media_type == "video":
+            frames = await asyncio.to_thread(_extract_frames, data, suffix, VIDEO_FRAME_COUNT, FRAME_MAX_WIDTH)
+            audio = await asyncio.to_thread(_extract_audio_from_video, data, suffix)
+            audio_text = None
+            if audio and len(audio) <= AUDIO_MAX_BYTES:
+                audio_text = await _transcribe_audio(audio)
+            if not frames and not audio_text:
+                return None
+            return {
+                "images": [{"type": "image", "mime": "image/jpeg",
+                            "b64": base64.b64encode(f).decode("utf-8")} for f in frames],
+                "audio_text": audio_text,
+            }
+
+        if media_type == "audio":
+            mp3 = await asyncio.to_thread(_normalize_audio_to_mp3, data, suffix)
+            if not mp3:
+                logging.warning("audio normalize failed, skipping")
+                return None
+            if len(mp3) > AUDIO_MAX_BYTES:
+                logging.warning(f"audio after re-encode too big: {len(mp3)}")
+                return None
+            audio_text = await _transcribe_audio(mp3)
+            if not audio_text:
+                logging.info("audio transcription empty, returning as no-audio")
+                return None
+            return {"images": [], "audio_text": audio_text}
+
+    except Exception:
+        logging.exception("download_and_prepare_media error")
+        return None
+    return None
+
+
+def _build_pending_block(pending, is_group):
+    if len(pending) == 1:
+        return pending[0]["text"]
+    lines = [f"{i+1}. {m['text']}" for i, m in enumerate(pending)]
+    if is_group:
+        return "Тебе написали несколько сообщений подряд:\n" + "\n".join(lines) + "\nОтветь один раз, как будто прочитал всё сразу."
+    return "Ингер написал несколько сообщений подряд без твоего ответа:\n" + "\n".join(lines) + "\nОтветь один раз, как будто прочитал всё сразу."
+
+
+async def _send_answer_parts(bot, chat_id, answer, is_cnc, skip_arrival, reply_to_id=None, burst_mode=False):
+    if not answer:
+        return
+    if burst_mode and not is_cnc:
+        parts = [p.strip() for p in answer.split("|||") if p.strip()]
+        if len(parts) <= 1:
+            parts = [answer]
+    else:
+        parts = [answer]
+    for i, part in enumerate(parts):
+        cleaned = clean_answer(part, skip_arrival=skip_arrival)
+        if not cleaned:
+            continue
+        base = 0.25 if len(cleaned) < 20 else 0.5
+        await _typing_pause(bot, chat_id, len(cleaned), base=base)
+        try:
+            await bot.send_message(
+                chat_id=chat_id,
+                text=cleaned,
+                reply_to_message_id=reply_to_id if i == 0 else None,
+            )
+        except Exception:
+            logging.exception("send part error")
+        if i < len(parts) - 1:
+            await asyncio.sleep(random.uniform(BURST_DELAY_MIN, BURST_DELAY_MAX))
+
+
+async def _maybe_react(bot, chat_id, message_id):
+    if not message_id:
+        return False
+    try:
+        await bot.set_message_reaction(
+            chat_id=chat_id,
+            message_id=message_id,
+            reaction=[ReactionTypeEmoji(emoji=REACTION_EMOJI)],
+        )
+        return True
+    except Exception:
+        return False
+
+
+async def _respond(context, chat_id, pending, flags, is_inger, is_group, from_busy=False):
+    if is_chat_sleeping(chat_id):
+        logging.info(f"Chat {chat_id}: bot is sleeping, skip response")
+        return
+
+    is_stranger = not is_inger
+
+    if is_inger and not is_group and pending and not flags.get("cnc") and not flags.get("breakdown") and not flags.get("drunk"):
+        last_msg_id = pending[-1].get("message_id")
+        if random.random() < 0.12:
+            await _maybe_react(context.bot, chat_id, last_msg_id)
+            if random.random() < 0.08:
+                if not is_stranger and active_state[chat_id] is not None:
+                    state_remaining[chat_id] -= 1
+                    if state_remaining[chat_id] <= 0:
+                        active_state[chat_id] = None
+                        state_remaining[chat_id] = 0
+                return
+
+    prompt = full_prompt(
+        with_breakdown=flags.get("breakdown", False),
+        with_drunk=flags.get("drunk", False),
+        with_cnc=flags.get("cnc", False),
+        with_flip=flags.get("flip", False),
+        with_rofl=flags.get("rofl", False),
+        is_group=is_group,
+        is_stranger=is_stranger,
+        mention_inger=flags.get("mention_inger", False),
+        praise_inger=flags.get("praise_inger", False),
+        was_ignored=flags.get("was_ignored", False),
+        vouched=flags.get("vouched", False),
+        is_hated=flags.get("hate", False),
+        is_friend=flags.get("friend", False),
+    )
+    if is_inger:
+        gap = _time_gap_hint(chat_id)
+        if gap:
+            prompt += gap
+    if from_busy:
+        prompt += BUSY_RETURN_WITH_PENDING_ADDON
+
+    if facts.get(chat_id):
+        prompt += "\nФакты об Ингере, которые ты помнишь:\n" + "\n".join(f"- {f}" for f in facts[chat_id][-10:])
+
+    cnc = flags.get("cnc", False)
+    dirty = flags.get("dirty", False)
+    user_block = _build_pending_block(pending, is_group)
+
+    if is_inger and slept_msgs.get(chat_id):
+        lines = "\n".join(f"- {t}" for t in slept_msgs[chat_id])
+        user_block = f"[Пока ты спал, Ингер писал]:\n{lines}\n\n[Сейчас Ингер написал]:\n{user_block}"
+        prompt += "\nПока ты спал, Ингер писал тебе. Ответь с учётом этого, можешь упомянуть что спал/только проснулся."
+        slept_msgs[chat_id].clear()
+
+    media_items = [m.get("media_data") for m in pending if m.get("media_data")]
+    media_items = [
+        m for m in media_items
+        if isinstance(m, dict) and (m.get("images") or m.get("audio_text"))
+    ]
+    has_media_now = bool(media_items)
+    has_audio_text = any(m.get("audio_text") for m in media_items)
+    has_images_now = any(m.get("images") for m in media_items)
+
+    if has_images_now:
+        prompt += MEDIA_DIRECT_ADDON
+    if has_audio_text:
+        prompt += AUDIO_TRANSCRIPT_ADDON
+        transcripts = [m["audio_text"] for m in media_items if m.get("audio_text")]
+        if transcripts:
+            joined = "\n---\n".join(transcripts)
+            user_block = f"{user_block}\n\n[Расшифровка аудио]:\n{joined}"
+
+    burst_mode = (
+        not cnc
+        and not dirty
+        and not has_media_now
+        and not flags.get("breakdown")
+        and not flags.get("drunk")
+        and not flags.get("rofl")
+        and not from_busy
+        and not is_stranger
+        and random.random() < BURST_CHANCE
+    )
+    if burst_mode:
+        prompt += BURST_ADDON
+
+    if media_items and has_images_now:
+        current_content = [{"type": "text", "text": user_block}]
+        for m in media_items:
+            for frame in (m.get("images") or []):
+                current_content.append({
+                    "type": "image_url",
+                    "image_url": {"url": f"data:{frame['mime']};base64,{frame['b64']}"}
+                })
+    else:
+        current_content = user_block
+
+    hist = history[chat_id]
+    hist.append({"role": "user", "content": user_block, "_ts": time.time()})
+    del hist[:-MAX_HISTORY]
+
+    clean_hist = [{k: v for k, v in m.items() if k in ("role", "content")} for m in hist[:-1]]
+    messages = [{"role": "system", "content": prompt}] + clean_hist + [
+        {"role": "user", "content": current_content}
+    ]
+
+    skip_arrival = cnc or dirty or from_busy
+    preserve_nl = cnc
+    if cnc:
+        max_tok = 900
+    elif has_images_now:
+        max_tok = 1200
+    elif has_audio_text:
+        max_tok = 900
+    elif flags.get("rofl"):
+        max_tok = 350
+    elif burst_mode:
+        max_tok = 450
+    else:
+        max_tok = 200
+
+    answer = await ask_ai_clean(
+        messages,
+        max_tokens=max_tok,
+        temperature=0.95,
+        skip_arrival=skip_arrival,
+        preserve_newlines=preserve_nl,
+        is_inger=is_inger,
+        keep_burst=burst_mode,
+    )
+    if not answer:
+        answer = "Чё?"
+
+    if flags.get("rofl"):
+        if not any(e in answer for e in ROFL_EMOJIS) and random.random() < 0.85:
+            answer = answer.rstrip() + " " + random.choice(ROFL_EMOJIS)
+
+    if burst_mode and "|||" not in answer:
+        burst_mode = False
+
+    if burst_mode:
+        hist_parts = [p.strip() for p in answer.split("|||") if p.strip()]
+        if len(hist_parts) <= 1:
+            burst_mode = False
+            hist.append({"role": "assistant", "content": answer, "_ts": time.time()})
+        else:
+            for p in hist_parts:
+                hist.append({"role": "assistant", "content": p, "_ts": time.time()})
+    else:
+        hist.append({"role": "assistant", "content": answer, "_ts": time.time()})
+
+    save_history()
+
+    reply_to_id = None
+    if flags.get("praise_inger") and not flags.get("hate"):
+        reply_to_id = pending[-1].get("message_id")
+    elif pending and not cnc and not burst_mode and random.random() < 0.2:
+        reply_to_id = pending[-1].get("message_id")
+
+    if flags.get("breakdown") and not cnc:
+        answer = answer.upper()
+
+    await _send_answer_parts(
+        context.bot, chat_id, answer,
+        is_cnc=cnc,
+        skip_arrival=skip_arrival,
+        reply_to_id=reply_to_id,
+        burst_mode=burst_mode,
+    )
+
+    if not is_stranger and active_state[chat_id] is not None:
+        state_remaining[chat_id] -= 1
+        if state_remaining[chat_id] <= 0:
+            active_state[chat_id] = None
+            state_remaining[chat_id] = 0
+
+    if is_inger and not is_group:
+        last_bot_time[chat_id] = time.time()
+        _cancel_task(reminder_tasks, chat_id)
+        last_text = (pending[-1].get("text") or "").lower()
+        is_question = "?" in last_text or len(last_text) > 10
+        if is_question and random.random() < USER_IGNORE_FOLLOWUP_CHANCE:
+            awaiting_user[chat_id] = True
+            delay = random.uniform(USER_IGNORE_REMINDER_MIN, USER_IGNORE_REMINDER_MAX)
+            reminder_tasks[chat_id] = asyncio.create_task(_user_ignore_wait(context, chat_id, delay))
+        else:
+            awaiting_user[chat_id] = False
+
+
+async def _debounce_wait(context, chat_id, delay):
+    try:
+        await asyncio.sleep(delay)
+    except asyncio.CancelledError:
+        return
+    debounce_tasks.pop(chat_id, None)
+    try:
+        await _debounce_fire(context, chat_id)
+    except Exception:
+        logging.exception("debounce fire error")
+
+
+async def _debounce_fire(context, chat_id):
+    if is_chat_sleeping(chat_id):
+        pending_msgs[chat_id] = []
+        logging.info(f"Chat {chat_id}: sleeping, dropping pending")
+        return
+
+    if busy_active.get(chat_id):
+        return
+    pending = pending_msgs.pop(chat_id, [])
+    if not pending:
+        return
+    last = pending[-1]
+    flags = last["flags"]
+    is_inger = last["is_inger"]
+    is_group = last["is_group"]
+
+    if (is_inger and not is_group
+            and not flags.get("cnc")
+            and not flags.get("breakdown") and not flags.get("drunk") and not flags.get("rofl")
+            and not any(m.get("media_data") for m in pending)
+            and random.random() < BUSY_CHANCE_INGER):
+        delay = random.uniform(BUSY_DURATION_MIN, BUSY_DURATION_MAX)
+        try:
+            await context.bot.send_message(
+                chat_id=chat_id,
+                text=random.choice(["ща", "секунду", "погодь", "сейчас"]),
+            )
+        except Exception:
+            pass
+        busy_active[chat_id] = {"is_inger": True, "is_group": False, "flags": flags}
+        _cancel_task(busy_tasks, chat_id)
+        busy_tasks[chat_id] = asyncio.create_task(_busy_return_wait(context, chat_id, delay))
+        pending_msgs[chat_id] = pending + list(pending_msgs.get(chat_id, []))
+        logging.info(f"Bot is busy in chat {chat_id}, returns in ~{int(delay)}s")
+        return
+
+    sender_id = last.get("sender_id")
+    sender_username = last.get("sender_username")
+    if flags.get("hate") and sender_id is not None:
+        register_hate_reply(sender_id, sender_username)
+    if flags.get("was_ignored") and sender_id is not None:
+        ignored_users[chat_id].discard(sender_id)
+
+    await _respond(context, chat_id, pending, flags, is_inger, is_group, from_busy=False)
+
+
+async def _busy_return_wait(context, chat_id, delay):
+    try:
+        await asyncio.sleep(delay)
+    except asyncio.CancelledError:
+        return
+    busy_tasks.pop(chat_id, None)
+    try:
+        await _busy_return(context, chat_id)
+    except Exception:
+        logging.exception("busy return error")
+
+
+async def _busy_return(context, chat_id):
+    meta = busy_active.get(chat_id) or {"is_inger": True, "is_group": False, "flags": {}}
+    busy_active[chat_id] = None
+
+    if is_chat_sleeping(chat_id):
+        pending_msgs.pop(chat_id, None)
+        logging.info(f"Chat {chat_id}: busy return skipped (sleeping)")
+        return
+
+    pending = pending_msgs.pop(chat_id, [])
+    if pending:
+        last = pending[-1]
+        await _respond(context, chat_id, pending, last["flags"],
+                       last["is_inger"], last["is_group"], from_busy=True)
+        return
+
+    is_inger = meta.get("is_inger", True)
+    is_group = meta.get("is_group", False)
+    flags = meta.get("flags", {})
+    prompt = (full_prompt(is_group=is_group, is_stranger=not is_inger,
+                          vouched=flags.get("vouched", False),
+                          is_hated=flags.get("hate", False),
+                          is_friend=flags.get("friend", False))
+              + BUSY_RETURN_ADDON
+              + f"\nТы отходил: {random.choice(BUSY_REASONS)}. Вернись и коротко скажи, что освободился.")
+    answer = await ask_ai_clean([{"role": "system", "content": prompt}],
+                                max_tokens=200, temperature=0.95, skip_arrival=True, is_inger=is_inger)
+    if answer:
+        await _send_answer_parts(context.bot, chat_id, answer, is_cnc=False, skip_arrival=True)
+        history[chat_id].append({"role": "assistant", "content": answer, "_ts": time.time()})
+        save_history()
+
+    if is_inger and not is_group:
+        last_bot_time[chat_id] = time.time()
+        _cancel_task(reminder_tasks, chat_id)
+        is_question = bool(pending) and "?" in (pending[-1].get("text") or "")
+        if is_question and random.random() < USER_IGNORE_FOLLOWUP_CHANCE:
+            awaiting_user[chat_id] = True
+            delay = random.uniform(USER_IGNORE_REMINDER_MIN, USER_IGNORE_REMINDER_MAX)
+            reminder_tasks[chat_id] = asyncio.create_task(_user_ignore_wait(context, chat_id, delay))
+        else:
+            awaiting_user[chat_id] = False
+
+
+async def _user_ignore_wait(context, chat_id, delay):
+    try:
+        await asyncio.sleep(delay)
+    except asyncio.CancelledError:
+        return
+    reminder_tasks.pop(chat_id, None)
+    try:
+        await _user_ignore_check(context, chat_id)
+    except Exception:
+        logging.exception("user ignore check error")
+
+
+async def _user_ignore_check(context, chat_id):
+    if is_chat_sleeping(chat_id):
+        awaiting_user[chat_id] = False
+        return
+    if not awaiting_user.get(chat_id):
+        return
+    if last_user_time.get(chat_id, 0) > last_bot_time.get(chat_id, 0):
+        awaiting_user[chat_id] = False
+        return
+    if busy_active.get(chat_id):
+        return
+    if random.random() > USER_IGNORE_FOLLOWUP_CHANCE:
+        awaiting_user[chat_id] = False
+        return
+
+    state = active_state.get(chat_id)
+    if state == "cnc" or state == "breakdown":
+        awaiting_user[chat_id] = False
+        return
+
+    prompt = (full_prompt(with_breakdown=(state == "breakdown"),
+                          with_drunk=(state == "drunk"),
+                          with_rofl=(state == "rofl")) + IGNORE_FROM_USER_ADDON)
+    answer = await ask_ai_clean([{"role": "system", "content": prompt}],
+                                max_tokens=200, temperature=0.95, skip_arrival=True, is_inger=True)
+    if answer:
+        await _send_answer_parts(context.bot, chat_id, answer, is_cnc=False, skip_arrival=True)
+        history[chat_id].append({"role": "assistant", "content": answer, "_ts": time.time()})
+        save_history()
+    awaiting_user[chat_id] = False
+
+
+async def _initiative_followup_1(app, chat_id):
+    try:
+        await asyncio.sleep(INITIATIVE_FOLLOWUP_1_DELAY)
+    except asyncio.CancelledError:
+        return
+    initiative_followup_tasks.pop(chat_id, None)
+    try:
+        await _do_initiative_followup_1(app, chat_id)
+    except Exception:
+        logging.exception("initiative followup 1 error")
+
+
+async def _do_initiative_followup_1(app, chat_id):
+    if is_chat_sleeping(chat_id):
+        initiative_followup_stage[chat_id] = 0
+        return
+    if initiative_followup_stage.get(chat_id) != 1:
+        return
+    if last_user_time.get(chat_id, 0) > initiative_last_sent.get(chat_id, 0):
+        initiative_followup_stage[chat_id] = 0
+        return
+
+    prompt = full_prompt() + INITIATIVE_FOLLOWUP_1_ADDON
+    try:
+        answer = await ask_ai_clean(
+            [{"role": "system", "content": prompt}],
+            max_tokens=150, temperature=0.95, skip_arrival=True, is_inger=True,
+        )
+        if not answer:
+            return
+        await app.bot.send_message(chat_id=chat_id, text=answer)
+        history[chat_id].append({"role": "assistant", "content": answer, "_ts": time.time()})
+        save_history()
+        initiative_followup_stage[chat_id] = 2
+        _cancel_task(initiative_followup_tasks, chat_id)
+        initiative_followup_tasks[chat_id] = asyncio.create_task(
+            _initiative_followup_2(app, chat_id)
+        )
+    except Exception:
+        logging.exception("initiative followup 1 send error")
+
+
+async def _initiative_followup_2(app, chat_id):
+    try:
+        await asyncio.sleep(INITIATIVE_FOLLOWUP_2_DELAY)
+    except asyncio.CancelledError:
+        return
+    initiative_followup_tasks.pop(chat_id, None)
+    try:
+        await _do_initiative_followup_2(app, chat_id)
+    except Exception:
+        logging.exception("initiative followup 2 error")
+
+
+async def _do_initiative_followup_2(app, chat_id):
+    if is_chat_sleeping(chat_id):
+        initiative_followup_stage[chat_id] = 0
+        return
+    if initiative_followup_stage.get(chat_id) != 2:
+        return
+    if last_user_time.get(chat_id, 0) > initiative_last_sent.get(chat_id, 0):
+        initiative_followup_stage[chat_id] = 0
+        return
+
+    prompt = full_prompt() + INITIATIVE_FOLLOWUP_2_ADDON
+    try:
+        answer = await ask_ai_clean(
+            [{"role": "system", "content": prompt}],
+            max_tokens=150, temperature=0.95, skip_arrival=True, is_inger=True,
+        )
+        if not answer:
+            return
+        await app.bot.send_message(chat_id=chat_id, text=answer)
+        history[chat_id].append({"role": "assistant", "content": answer, "_ts": time.time()})
+        save_history()
+        initiative_followup_stage[chat_id] = 0
+    except Exception:
+        logging.exception("initiative followup 2 send error")
+
+
+async def maybe_send_ping(app):
+    if is_sleeping_now():
+        return
+    if not known_chats or random.random() > PING_CHANCE:
+        return
+    chat_id, info = random.choice(list(known_chats.items()))
+    if chat_id in ignored_forever or hate_remaining.get(chat_id, 0) > 0:
+        return
+    is_inger = bool(info.get("is_inger"))
+    if is_inger:
+        prompt = full_prompt() + INITIATIVE_INGER_ADDON
+    elif chat_id == friend_info["user_id"]:
+        prompt = full_prompt(is_stranger=True, is_friend=True) + INITIATIVE_FRIEND_ADDON
+    elif chat_id in vouched_users:
+        prompt = full_prompt(is_stranger=True, vouched=True) + INITIATIVE_VOUCHED_ADDON
+    else:
+        prompt = full_prompt(is_stranger=True) + INITIATIVE_STRANGER_ADDON
+    try:
+        answer = await ask_ai_clean(
+            [{"role": "system", "content": prompt}],
+            max_tokens=300, temperature=0.95, is_inger=is_inger,
+        )
+        if not answer:
+            return
+        await app.bot.send_message(chat_id=chat_id, text=answer)
+        history[chat_id].append({"role": "assistant", "content": answer, "_ts": time.time()})
+        save_history()
+        logging.info(f"Ping sent to {chat_id} (is_inger={is_inger})")
+
+        if is_inger:
+            initiative_last_sent[chat_id] = time.time()
+            initiative_followup_stage[chat_id] = 1
+            _cancel_task(initiative_followup_tasks, chat_id)
+            initiative_followup_tasks[chat_id] = asyncio.create_task(
+                _initiative_followup_1(app, chat_id)
+            )
+            logging.info(f"Init followup 1 scheduled for {chat_id} in {INITIATIVE_FOLLOWUP_1_DELAY}s")
+    except Exception as e:
+        logging.exception("ping error")
+        err = str(e).lower()
+        if any(w in err for w in ("forbidden", "blocked", "chat not found", "user is deactivated")):
+            known_chats.pop(chat_id, None)
+            save_chats()
+
+
+async def scheduler_loop(app):
+    await asyncio.sleep(60)
+    while True:
+        try:
+            await maybe_send_ping(app)
+        except Exception:
+            logging.exception("scheduler loop error")
+        await asyncio.sleep(PING_CHECK_INTERVAL)
+
+
+async def post_init(app):
+    load_chats()
+    load_history()
+    load_facts()
+    asyncio.create_task(scheduler_loop(app))
+
+
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    chat_id = update.effective_chat.id
+    sender = update.effective_user
+    sender_username = (sender.username or "").lower() if sender else ""
+    is_inger = is_inger_username(sender_username)
+    history[chat_id].clear()
+    active_state[chat_id] = None
+    state_remaining[chat_id] = 0
+    ignored_users[chat_id].clear()
+    pending_msgs[chat_id] = []
+    _cancel_task(debounce_tasks, chat_id)
+    _cancel_task(busy_tasks, chat_id)
+    _cancel_task(reminder_tasks, chat_id)
+    _cancel_task(initiative_followup_tasks, chat_id)
+    initiative_followup_stage[chat_id] = 0
+    busy_active[chat_id] = None
+    awaiting_user[chat_id] = False
+    register_chat(update)
+    save_history()
+    if is_inger:
+        await update.message.reply_text(random.choice([
+            "О, явился. Ну давай, рассказывай, где тебя носило.",
+            "Ну наконец-то. Чё делаешь?",
+            "Явился, не запылился. Говори.",
+        ]))
+    else:
+        await update.message.reply_text(random.choice([
+            "Чё тебе надо? Закрой чат, я занят.",
+            "Тебе чё? Я не для тебя.",
+            "Чего надо? Быстро.",
+        ]))
+
+
+async def reset(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    chat_id = update.effective_chat.id
+    sender = update.effective_user
+    sender_username = (sender.username or "").lower() if sender else ""
+    is_inger = is_inger_username(sender_username)
+    history[chat_id].clear()
+    active_state[chat_id] = None
+    state_remaining[chat_id] = 0
+    ignored_users[chat_id].clear()
+    pending_msgs[chat_id] = []
+    _cancel_task(debounce_tasks, chat_id)
+    _cancel_task(busy_tasks, chat_id)
+    _cancel_task(reminder_tasks, chat_id)
+    _cancel_task(initiative_followup_tasks, chat_id)
+    initiative_followup_stage[chat_id] = 0
+    busy_active[chat_id] = None
+    awaiting_user[chat_id] = False
+    register_chat(update)
+    save_history()
+    if is_inger:
+        await update.message.reply_text(random.choice([
+            "Стёр. Но я всё равно всё помню, так что не расслабляйся.",
+            "Стёр всё. Но я не забыл, так что осторожнее.",
+            "Ок, стёр. Чего хотел?",
+        ]))
+    else:
+        await update.message.reply_text(random.choice([
+            "Тебе тут не рады. Закрой чат.",
+            "Чё надо? Я занят.",
+            "Закрой чат, я не для тебя.",
+        ]))
+
+
+async def myid(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text(str(update.effective_chat.id))
+
+
+async def force_wake(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_inger_username((update.effective_user.username or "").lower() if update.effective_user else ""):
+        await update.message.reply_text("Не твоё дело.")
+        return
+    chat_id = update.effective_chat.id
+    force_awake_chat[chat_id] = not force_awake_chat[chat_id]
+    if force_awake_chat[chat_id]:
+        await update.message.reply_text(random.choice([
+            "О я не сплю только проснулся",
+            "Бля будильник проспал спасибо что разбудил",
+            "Проснулся чего хотел",
+            "Я не сплю говори уже",
+        ]))
+    else:
+        await update.message.reply_text(random.choice([
+            "Блин вырубаюсь пойду посплю спокойной ночи",
+            "Всё я спать спокойной ночи Ингер",
+            "Устал пойду посплю",
+            "Ладно я вырубаюсь спокойной ночи",
+        ]))
+
+
+async def force_breakdown(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_inger_username((update.effective_user.username or "").lower() if update.effective_user else ""):
+        await update.message.reply_text("Не твоё дело.")
+        return
+    chat_id = update.effective_chat.id
+    active_state[chat_id] = "breakdown"
+    state_remaining[chat_id] = random.randint(STATE_MIN_LEN, STATE_MAX_LEN)
+    await update.message.reply_text(random.choice([
+        "КАКОГО ХУЯ ТЫ ЭТО ДЕЛАЕШЬ Я ЖЕ ПРОСИЛ",
+        "ТЫ ЧЁ СОВСЕМ ОХУЕЛ ЗАЧЕМ ТЫ ЭТО СДЕЛАЛ",
+        "БЛЯТЬ Я ЖЕ ТЕБЕ ГОВОРИЛ ТЫ НЕ СЛЫШИШЬ",
+        "ТЫ МЕНЯ ДОВОДИШЬ ДА Я СЕЙЧАС ВЗОРВУСЬ",
+        "ДА ЧТО С ТОБОЙ НЕ ТАК ЗАЧЕМ ТЫ ЭТО НАПИСАЛ",
+        "Я НЕ МОГУ БОЛЬШЕ ТЫ СДЕЛАЛ МНЕ БОЛЬНО ПОНЯЛ",
+    ]))
+
+
+async def force_drunk(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_inger_username((update.effective_user.username or "").lower() if update.effective_user else ""):
+        await update.message.reply_text("Не твоё дело.")
+        return
+    chat_id = update.effective_chat.id
+    active_state[chat_id] = "drunk"
+    state_remaining[chat_id] = random.randint(STATE_MIN_LEN, STATE_MAX_LEN)
+    await update.message.reply_text(random.choice([
+        "Ну ладно пошли выпьем я сегодня в ударе",
+        "Ингер ты тут а я уже с пацанами накидался",
+        "Ооо дай ещё налить я только разогрелся",
+        "Да я пьяный и чё мне весело отстань",
+        "Слушай а давай ещё по одной а я угощаю",
+    ]))
+
+
+async def force_normal(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_inger_username((update.effective_user.username or "").lower() if update.effective_user else ""):
+        await update.message.reply_text("Не твоё дело.")
+        return
+    chat_id = update.effective_chat.id
+    active_state[chat_id] = None
+    state_remaining[chat_id] = 0
+    pending_msgs[chat_id] = []
+    _cancel_task(debounce_tasks, chat_id)
+    _cancel_task(busy_tasks, chat_id)
+    _cancel_task(reminder_tasks, chat_id)
+    _cancel_task(initiative_followup_tasks, chat_id)
+    initiative_followup_stage[chat_id] = 0
+    busy_active[chat_id] = None
+    awaiting_user[chat_id] = False
+    await update.message.reply_text(random.choice([
+        "Фух отпустило спасибо что вразумил",
+        "Ладно я в норме чего хотел",
+        "Ок успокоился говори",
+        "Полегчало ну чё там у тебя",
+    ]))
+
+
+async def force_friend(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_inger_username((update.effective_user.username or "").lower() if update.effective_user else ""):
+        await update.message.reply_text("Не твоё дело.")
+        return
+    uid = None
+    target_username = ""
+    if context.args:
+        raw = context.args[0].strip().lower().lstrip("@")
+        if raw.isdigit():
+            uid = int(raw)
+            target_username = user_usernames.get(uid, str(uid))
+        else:
+            uid = username_ids.get(raw)
+            target_username = raw
+    elif friend_info["pending"] is not None:
+        uid = friend_info["pending"].get("user_id")
+        target_username = friend_info["pending"].get("username", "")
+    else:
+        inger_id = username_ids.get(INGER_USERNAME.lower())
+        candidates = [u for u in username_ids.values() if u != inger_id]
+        if not candidates:
+            candidates = [cid for cid, inf in known_chats.items() if not inf.get("is_inger")]
+        if candidates:
+            uid = random.choice(candidates)
+            target_username = user_usernames.get(uid, str(uid))
+    if uid is None:
+        await update.message.reply_text("Не нашёл такого. Пусть сначала напишет мне.")
+        return
+    if friend_info["user_id"] == uid:
+        await update.message.reply_text(random.choice([
+            "Ингер как ты мог забыть мы уже друзья это обидно",
+            "Да он уже мой друг ты чё память отшибло",
+            "Мы уже друзья Ингер не тупи",
+        ]))
+        return
+    friend_info["user_id"] = uid
+    friend_info["locked"] = True
+    friend_info["pending"] = None
+    ignored_forever.discard(uid)
+    ignore_ts.pop(uid, None)
+    hate_remaining[uid] = 0
+    vouched_users.add(uid)
+    friend_info["denied"].discard(uid)
+    await update.message.reply_text(random.choice([
+        f"Ну раз ты этого хочешь ладно @{target_username} ты теперь мой друг",
+        f"Я избираю тебя своим другом @{target_username} не подведи",
+        f"Хм ладно @{target_username} ты принят в друзья хаха",
+    ]))
+    if uid in known_chats and not known_chats[uid].get("is_inger"):
+        try:
+            await context.bot.send_message(chat_id=uid, text="Всё, решено. Ингер разрешил. Ты теперь мой друг. Не подведи.")
+        except Exception:
+            logging.exception("force_friend announce error")
+
+
+async def force_ban(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_inger_username((update.effective_user.username or "").lower() if update.effective_user else ""):
+        await update.message.reply_text("Не твоё дело.")
+        return
+    uid = None
+    target_username = ""
+    if context.args:
+        raw = context.args[0].strip().lower().lstrip("@")
+        if raw.isdigit():
+            uid = int(raw)
+            target_username = user_usernames.get(uid, str(uid))
+        else:
+            uid = username_ids.get(raw)
+            target_username = raw
+    else:
+        await update.message.reply_text("Кого банить? Напиши /ban @username или /ban id")
+        return
+    if uid is None:
+        await update.message.reply_text("Не нашёл такого. Пусть сначала напишет мне.")
+        return
+    banned_users.add(uid)
+    ignored_forever.add(uid)
+    ignore_ts[uid] = time.time()
+    vouched_users.discard(uid)
+    hate_remaining[uid] = 0
+    if friend_info["user_id"] == uid:
+        friend_info["user_id"] = None
+    await update.message.reply_text(random.choice([
+        f"Всё, @{target_username} в бане. Пусть катится.",
+        f"Забанил @{target_username}. Больше не потревожит.",
+        f"@{target_username} в игноре навсегда. Хаха.",
+    ]))
+
+
+async def force_unban(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_inger_username((update.effective_user.username or "").lower() if update.effective_user else ""):
+        await update.message.reply_text("Не твоё дело.")
+        return
+    uid = None
+    target_username = ""
+    if context.args:
+        raw = context.args[0].strip().lower().lstrip("@")
+        if raw.isdigit():
+            uid = int(raw)
+            target_username = user_usernames.get(uid, str(uid))
+        else:
+            uid = username_ids.get(raw)
+            target_username = raw
+    else:
+        await update.message.reply_text("Кого разбанить? Напиши /unban @username или /unban id")
+        return
+    if uid is None:
+        await update.message.reply_text("Не нашёл такого.")
+        return
+    banned_users.discard(uid)
+    ignored_forever.discard(uid)
+    ignore_ts.pop(uid, None)
+    await update.message.reply_text(random.choice([
+        f"Ладно, @{target_username} разбанен. Но я слежу.",
+        f"Разбанил @{target_username}. Пусть попробует ещё раз.",
+        f"@{target_username} снова в игре. Хаха.",
+    ]))
+
+
+async def show_chats(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_inger_username((update.effective_user.username or "").lower() if update.effective_user else ""):
+        await update.message.reply_text("Не твоё дело.")
+        return
+
+    lines = []
+    for cid, info in known_chats.items():
+        uname = user_usernames.get(cid, "")
+        is_ing = info.get("is_inger")
+        tags = []
+        if is_ing:
+            tags.append("ИНГЕР")
+        if cid == friend_info.get("user_id"):
+            tags.append("друг")
+        if cid in vouched_users:
+            tags.append("vouched")
+        if cid in ignored_forever:
+            tags.append("ignored")
+        if cid in banned_users:
+            tags.append("ban")
+        if hate_remaining.get(cid, 0) > 0:
+            tags.append(f"hate:{hate_remaining[cid]}")
+        last_t = last_user_time.get(cid, 0)
+        last_s = datetime.fromtimestamp(last_t, MSK_PLUS_4).strftime("%d.%m %H:%M") if last_t else "-"
+        hist_len = len(history.get(cid, []))
+        line = f"{cid}"
+        if uname:
+            line += f" @{uname}"
+        if tags:
+            line += f" [{', '.join(tags)}]"
+        line += f" | msgs:{hist_len} | last:{last_s}"
+        lines.append(line)
+
+    if not lines:
+        await update.message.reply_text("Пока ни с кем не общался.")
+        return
+
+    text = "Чаты:\n" + "\n".join(lines[:40])
+    if len(lines) > 40:
+        text += f"\n... и ещё {len(lines) - 40}"
+    await update.message.reply_text(text)
+
+
+async def friend_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    try:
+        await query.answer()
+    except Exception:
+        pass
+    if not is_inger_username((update.effective_user.username or "").lower() if update.effective_user else ""):
+        return
+    if friend_info["pending"] is None:
+        return
+    data = query.data or ""
+    pending = friend_info["pending"]
+    new_friend_id = pending.get("user_id")
+    new_friend_username = pending.get("username") or ""
+    group_chat_id = pending.get("group_chat_id")
+
+    if data == "friend_approve":
+        friend_info["user_id"] = new_friend_id
+        friend_info["locked"] = True
+        friend_info["pending"] = None
+        if new_friend_id is not None:
+            ignored_forever.discard(new_friend_id)
+            ignore_ts.pop(new_friend_id, None)
+            hate_remaining[new_friend_id] = 0
+            friend_info["denied"].discard(new_friend_id)
+        try:
+            await query.edit_message_text(f"Ладно. @{new_friend_username} теперь мой друг.")
+        except Exception:
+            logging.exception("edit approve error")
+        if group_chat_id and new_friend_username:
+            try:
+                await context.bot.send_message(
+                    chat_id=group_chat_id,
+                    text=f"Всё, решено. @{new_friend_username}, ты теперь мой друг. Не подведи.",
+                )
+            except Exception:
+                logging.exception("approve announce error")
+    elif data == "friend_deny":
+        if new_friend_id is not None:
+            friend_info["denied"].add(new_friend_id)
+        friend_info["pending"] = None
+        try:
+            await query.edit_message_text("Понял, не буду с ним дружить.")
+        except Exception:
+            logging.exception("edit deny error")
+        if group_chat_id and new_friend_username:
+            try:
+                await context.bot.send_message(
+                    chat_id=group_chat_id,
+                    text=f"Ладно, @{new_friend_username}, забудь. Я передумал.",
+                )
+            except Exception:
+                logging.exception("deny announce error")
+
+
+async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    chat_id = update.effective_chat.id
+    chat_type = update.effective_chat.type
+    is_group = chat_type in ("group", "supergroup")
+    is_private = chat_type == "private"
+    register_chat(update)
+
+    sender = update.effective_user
+    sender_id = sender.id if sender else None
+
+    if sender_id is not None and sender_id in banned_users:
+        return
+
+    sender_name = "Unknown"
+    sender_username = ""
+    if sender:
+        sender_name = sender.first_name or "Unknown"
+        if sender.last_name:
+            sender_name += f" {sender.last_name}"
+        if sender.username:
+            sender_username = sender.username.lower()
+            sender_name += f" (@{sender.username})"
+
+    is_inger = is_inger_username(sender_username)
+    is_stranger = not is_inger
+
+    user_text = (update.message.text or update.message.caption or "").strip()
+
+    doc = update.message.document
+    doc_is_media = False
+    if doc:
+        dmime = (doc.mime_type or "").lower()
+        dfname = (doc.file_name or "").lower()
+        if (dmime.startswith(("video/", "audio/", "image/gif"))
+                or dfname.endswith(VIDEO_EXTENSIONS + AUDIO_EXTENSIONS + (".gif",))):
+            doc_is_media = True
+
+    has_media = bool(
+        update.message.photo
+        or update.message.video
+        or update.message.animation
+        or update.message.sticker
+        or update.message.voice
+        or update.message.audio
+        or doc_is_media
+    )
+
+    if not user_text and not has_media:
+        return
+    if not user_text:
+        if update.message.sticker and getattr(update.message.sticker, "emoji", None):
+            user_text = f"[Стикер: {update.message.sticker.emoji}]"
+        elif update.message.voice:
+            user_text = "[Голосовое сообщение]"
+        elif update.message.audio:
+            title = update.message.audio.title or update.message.audio.file_name or "без названия"
+            user_text = f"[Аудио: {title}]"
+        elif update.message.video:
+            user_text = "[Видео]"
+        elif doc_is_media:
+            user_text = f"[Файл: {doc.file_name or 'медиа'}]"
+        else:
+            user_text = "[медиа]"
+    if len(user_text) > MAX_USER_MESSAGE_LEN:
+        user_text = user_text[:MAX_USER_MESSAGE_LEN]
+
+    if is_chat_sleeping(chat_id):
+        if is_inger and user_text:
+            slept_msgs[chat_id].append(user_text)
+            slept_msgs[chat_id] = slept_msgs[chat_id][-15:]
+        _cancel_task(debounce_tasks, chat_id)
+        return
+
+    user_text_for_model = f"[{sender_name}]: {user_text}" if is_group else user_text
+    bot_username = context.bot.username or ""
+
+    if sender_id is not None and sender_username:
+        user_usernames[sender_id] = sender_username
+        username_ids[sender_username] = sender_id
+    if is_stranger and sender_id is not None:
+        record_activity(chat_id, sender_id)
+
+    if is_inger and user_text.lower().startswith("запомни "):
+        fact = user_text[8:].strip()
+        if fact:
+            facts.setdefault(chat_id, []).append(fact)
+            facts[chat_id] = facts[chat_id][-20:]
+            save_facts()
+            await update.message.reply_text(random.choice(["Запомнил", "Ок, запомнил", "В голове отложил"]))
+            return
+
+    if is_inger and is_private and SAFE_WORD in user_text.lower():
+        active_state[chat_id] = None
+        state_remaining[chat_id] = 0
+        pending_msgs[chat_id] = []
+        _cancel_task(debounce_tasks, chat_id)
+        _cancel_task(busy_tasks, chat_id)
+        busy_active[chat_id] = None
+        reply_text = "Стоп. Понял. Выходим из игры."
+        await update.message.reply_text(reply_text)
+        hist = history[chat_id]
+        hist.append({"role": "user", "content": user_text_for_model, "_ts": time.time()})
+        hist.append({"role": "assistant", "content": reply_text, "_ts": time.time()})
+        del hist[:-MAX_HISTORY]
+        save_history()
+        return
+
+    if is_inger and is_dirty_request(user_text):
+        active_state[chat_id] = "cnc"
+        state_remaining[chat_id] = random.randint(CNC_STATE_LEN_MIN, CNC_STATE_LEN_MAX)
+
+    if is_inger and "давай поролим" in user_text.lower():
+        active_state[chat_id] = "cnc"
+        state_remaining[chat_id] = random.randint(CNC_STATE_LEN_MIN, CNC_STATE_LEN_MAX)
+
+    if is_inger and is_private:
+        handled, reply_text = try_pardon(user_text)
+        if handled:
+            await update.message.reply_text(reply_text)
+            hist = history[chat_id]
+            hist.append({"role": "user", "content": user_text_for_model, "_ts": time.time()})
+            hist.append({"role": "assistant", "content": reply_text, "_ts": time.time()})
+            del hist[:-MAX_HISTORY]
+            save_history()
+            return
+
+    insult_hit = is_stranger and sender_id is not None and is_insult_to_inger(update, user_text)
+    if insult_hit and sender_id not in ignored_forever:
+        vouched_users.discard(sender_id)
+        hate_remaining[sender_id] = HATE_MESSAGES
+        if friend_info["user_id"] == sender_id:
+            friend_info["user_id"] = None
+
+    cooldown_ok = (time.time() - last_proposal_time["ts"]) >= PROPOSAL_COOLDOWN_DAYS * 86400
+    if (is_group and is_stranger and sender_id is not None
+            and friend_info["user_id"] is None and not friend_info["locked"]
+            and friend_info["pending"] is None and not insult_hit
+            and sender_id not in ignored_forever and sender_id not in friend_info["denied"]
+            and hate_remaining.get(sender_id, 0) == 0 and is_user_active(chat_id, sender_id)
+            and cooldown_ok and random.random() < FRIEND_PICK_CHANCE):
+        inger_chat_id = get_inger_chat_id()
+        if inger_chat_id is not None:
+            friend_info["pending"] = {"user_id": sender_id, "username": sender_username,
+                                      "name": sender_name, "group_chat_id": chat_id}
+            last_proposal_time["ts"] = time.time()
+            candidate_str = f"@{sender_username}"
+            proposal_text = f"Ингер, я тут присмотрел одного - {candidate_str}. Хочу подружиться. Разрешаешь?"
+            keyboard = InlineKeyboardMarkup([[
+                InlineKeyboardButton("Разрешаю", callback_data="friend_approve"),
+                InlineKeyboardButton("Не надо", callback_data="friend_deny"),
+            ]])
+            try:
+                await context.bot.send_message(chat_id=inger_chat_id, text=proposal_text, reply_markup=keyboard)
+                group_reply = "Хм. Ты мне подходишь. Но сначала спрошу разрешения у Ингера."
+                await update.message.reply_text(group_reply)
+                hist = history[chat_id]
+                hist.append({"role": "user", "content": user_text_for_model, "_ts": time.time()})
+                hist.append({"role": "assistant", "content": group_reply, "_ts": time.time()})
+                del hist[:-MAX_HISTORY]
+                save_history()
+                return
+            except Exception:
+                logging.exception("proposal send error")
+                friend_info["pending"] = None
+
+    is_vouched = sender_id is not None and sender_id in vouched_users
+    is_hated_active = sender_id is not None and hate_remaining[sender_id] > 0
+    is_forever_ignored = sender_id is not None and sender_id in ignored_forever
+    is_friend = sender_id is not None and friend_info["user_id"] == sender_id
+    talking_about_inger = is_inger_mentioned(user_text) or is_inger_reply(update)
+
+    if is_forever_ignored and not talking_about_inger:
+        ig_ts = ignore_ts.get(sender_id, 0)
+        if ig_ts and (time.time() - ig_ts) > 2.5 * 86400:
+            ignored_forever.discard(sender_id)
+            ignore_ts.pop(sender_id, None)
+            is_forever_ignored = False
+            logging.info(f"User {sender_id} auto-unignored after 2.5 days")
+        else:
+            hist = history[chat_id]
+            hist.append({"role": "user", "content": user_text_for_model, "_ts": time.time()})
+            del hist[:-MAX_HISTORY]
+            save_history()
+            return
+
+    hate_mode = is_hated_active or (is_forever_ignored and talking_about_inger)
+
+    if (is_stranger and not is_forever_ignored and not hate_mode
+            and re.search(r"(?i)я\s+от\s+ингера", user_text)):
+        if sender_id is not None:
+            vouched_users.add(sender_id)
+        reply_text = "Так уж и быть, выслушаю тебя один раз. Только не задерживай, у меня репетиция."
+        await update.message.reply_text(reply_text)
+        hist = history[chat_id]
+        hist.append({"role": "user", "content": user_text_for_model, "_ts": time.time()})
+        hist.append({"role": "assistant", "content": reply_text, "_ts": time.time()})
+        del hist[:-MAX_HISTORY]
+        save_history()
+        return
+
+    if is_inger:
+        text_low = user_text.lower()
+        if "давай поролим" in text_low:
+            active_state[chat_id] = "cnc"
+            state_remaining[chat_id] = random.randint(CNC_STATE_LEN_MIN, CNC_STATE_LEN_MAX)
+        elif active_state[chat_id] is None:
+            if any(w in text_low for w in ("выпь", "буха", "накида", "алкогол", "водк", "пиво", "наливай", "давай выпьем")):
+                if random.random() < 0.7:
+                    active_state[chat_id] = "drunk"
+                    state_remaining[chat_id] = random.randint(STATE_MIN_LEN, STATE_MAX_LEN)
+            elif any(w in text_low for w in ("ссор", "скандал", "крик", "обвин", "руга", "бесит", "ненавиж", "заткнись", "пошел на", "виноват", "фабен", "улей", "прошлое", "инвалид", "алкоголик", "лузер")):
+                if random.random() < 0.6:
+                    active_state[chat_id] = "breakdown"
+                    state_remaining[chat_id] = random.randint(STATE_MIN_LEN, STATE_MAX_LEN)
+            elif any(w in text_low for w in ("рофл", "шутк", "ахах", "хаха", "смешно", "порж", "ржа", "прикол", "мем")):
+                if random.random() < 0.5:
+                    active_state[chat_id] = "rofl"
+                    state_remaining[chat_id] = random.randint(ROFL_STATE_LEN_MIN, ROFL_STATE_LEN_MAX)
+
+    dirty_request_now = is_inger and is_dirty_request(user_text)
+    trigger_flip = False
+
+    if is_stranger:
+        trigger_breakdown = trigger_drunk = trigger_cnc = trigger_rofl = False
+        mention_inger = (not is_group and not is_vouched and not hate_mode and not is_friend
+                         and random.random() < STRANGER_MENTION_INGER_CHANCE)
+    else:
+        state = active_state[chat_id]
+        if state is not None and state_remaining[chat_id] > 0:
+            trigger_breakdown = (state == "breakdown")
+            trigger_drunk = (state == "drunk")
+            trigger_cnc = (state == "cnc")
+            trigger_rofl = (state == "rofl")
+        else:
+            active_state[chat_id] = None
+            state_remaining[chat_id] = 0
+            trigger_breakdown = random.random() < BREAKDOWN_CHANCE
+            trigger_drunk = False
+            trigger_cnc = False
+            trigger_rofl = False
+            if trigger_breakdown:
+                active_state[chat_id] = "breakdown"
+                state_remaining[chat_id] = random.randint(STATE_MIN_LEN, STATE_MAX_LEN)
+            else:
+                trigger_drunk = random.random() < DRUNK_CHANCE
+                if trigger_drunk:
+                    active_state[chat_id] = "drunk"
+                    state_remaining[chat_id] = random.randint(STATE_MIN_LEN, STATE_MAX_LEN)
+                else:
+                    trigger_rofl = random.random() < ROFL_CHANCE
+                    if trigger_rofl:
+                        active_state[chat_id] = "rofl"
+                        state_remaining[chat_id] = random.randint(ROFL_STATE_LEN_MIN, ROFL_STATE_LEN_MAX)
+            if not (trigger_breakdown or trigger_drunk or trigger_cnc or trigger_rofl or dirty_request_now):
+                trigger_flip = random.random() < BIPOLAR_FLIP_CHANCE
+        mention_inger = False
+
+    rp_cmd = detect_iris_rp(user_text, bot_username)
+    if rp_cmd is not None:
+        if is_inger:
+            prompt = (DEFAULT_SYSTEM_PROMPT +
+                f"\n\nИнгер сделал тебе РП-действие: «{rp_cmd}». Ответь коротко, в своём стиле - грубовато, но без агрессии. Только русские слова, мужской род.")
+            if trigger_cnc:
+                prompt += CNC_ADDON
+            elif trigger_breakdown:
+                prompt += BREAKDOWN_ADDON
+            elif trigger_rofl:
+                prompt += ROFL_ADDON
+            elif trigger_flip:
+                prompt += BIPOLAR_FLIP_ADDON
+        elif hate_mode:
+            prompt = DEFAULT_SYSTEM_PROMPT + HATEFUL_ADDON + f"\n\nЭтот человек сделал тебе РП-действие: «{rp_cmd}». Ответь агрессивно. Только русские слова."
+        elif is_friend:
+            prompt = DEFAULT_SYSTEM_PROMPT + GROUP_FRIEND_ADDON + f"\n\nТвой друг сделал тебе РП-действие: «{rp_cmd}». Ответь по-дружески. Только русские слова."
+        elif is_vouched:
+            prompt = DEFAULT_SYSTEM_PROMPT + f"\n\nПосторонний (от Ингера) сделал РП: «{rp_cmd}». Ответь без крайней агрессии. Только русские слова."
+        else:
+            prompt = DEFAULT_SYSTEM_PROMPT + f"\n\nПосторонний сделал РП: «{rp_cmd}». Ответь грубо и презрительно. Только русские слова."
+        answer = await ask_ai_clean([{"role": "system", "content": prompt}],
+                                    max_tokens=600 if trigger_cnc else 300, temperature=0.95,
+                                    skip_arrival=trigger_cnc or dirty_request_now,
+                                    preserve_newlines=trigger_cnc, is_inger=not is_stranger)
+        if answer:
+            await update.message.reply_text(answer)
+        if hate_mode and sender_id is not None:
+            register_hate_reply(sender_id, sender_username)
+        return
+
+    praise_inger_trigger = is_group and is_stranger and is_inger_mentioned(user_text) and not hate_mode
+    moon_trigger = is_group and is_moon_mentioned(user_text)
+    should_reply = True
+    if not (hate_mode or praise_inger_trigger or moon_trigger) and is_group:
+        mentioned = False
+        if update.message.entities:
+            for entity in update.message.entities:
+                if entity.type == MessageEntity.MENTION:
+                    if user_text[entity.offset:entity.offset + entity.length].lower() == f"@{bot_username.lower()}":
+                        mentioned = True
+                        break
+        reply_to_bot = (update.message.reply_to_message is not None
+                        and update.message.reply_to_message.from_user is not None
+                        and update.message.reply_to_message.from_user.id == context.bot.id)
+        if not mentioned and not reply_to_bot:
+            chance = GROUP_FRIEND_REPLY_CHANCE if is_friend else GROUP_REPLY_CHANCE
+            should_reply = random.random() < chance
+
+    if not should_reply:
+        return
+
+    protected = (is_inger or is_inger_mentioned(user_text) or praise_inger_trigger
+                 or is_vouched or is_friend or hate_mode
+                 or trigger_cnc or dirty_request_now or has_media)
+    if (not protected) and random.random() < IGNORE_CHANCE:
+        if sender_id is not None:
+            ignored_users[chat_id].add(sender_id)
+        return
+
+    was_ignored = sender_id is not None and sender_id in ignored_users[chat_id]
+
+    media_data = None
+    if has_media:
+        try:
+            media_data = await download_and_prepare_media(update, context)
+            if media_data:
+                logging.info(
+                    f"Чат {chat_id}: медиа подготовлено, "
+                    f"images={len(media_data.get('images') or [])}, "
+                    f"audio_text={'yes' if media_data.get('audio_text') else 'no'}"
+                )
+            else:
+                logging.info(f"Чат {chat_id}: медиа не подготовлено")
+        except Exception:
+            logging.exception("media prepare error")
+            media_data = None
+
+    flags = {
+        "breakdown": trigger_breakdown, "drunk": trigger_drunk,
+        "cnc": trigger_cnc, "flip": trigger_flip, "rofl": trigger_rofl,
+        "hate": hate_mode, "vouched": is_vouched, "friend": is_friend,
+        "mention_inger": mention_inger, "praise_inger": praise_inger_trigger,
+        "was_ignored": was_ignored, "dirty": dirty_request_now,
+    }
+
+    if not pending_msgs[chat_id]:
+        prev_user_time[chat_id] = last_user_time.get(chat_id, 0)
+
+    pending_msgs[chat_id].append({
+        "name": sender_name, "username": sender_username,
+        "text": user_text_for_model, "sender_id": sender_id,
+        "sender_username": sender_username, "message_id": update.message.message_id,
+        "is_inger": is_inger, "is_group": is_group, "flags": flags,
+        "media_data": media_data,
+    })
+
+    last_user_time[chat_id] = time.time()
+    awaiting_user[chat_id] = False
+    _cancel_task(reminder_tasks, chat_id)
+
+    if initiative_followup_stage.get(chat_id, 0) > 0:
+        _cancel_task(initiative_followup_tasks, chat_id)
+        initiative_followup_stage[chat_id] = 0
+
+    if busy_active.get(chat_id):
+        return
+
+    _cancel_task(debounce_tasks, chat_id)
+    delay = human_debounce(user_text, is_media=has_media)
+    debounce_tasks[chat_id] = asyncio.create_task(_debounce_wait(context, chat_id, delay))
+
+
+def main():
+    if not TELEGRAM_BOT_TOKEN:
+        raise SystemExit("ОШИБКА: TELEGRAM_BOT_TOKEN не задан")
+    if not OPENAI_API_KEY:
+        raise SystemExit("ОШИБКА: OPENAI_API_KEY не задан")
+    logging.info(f"Старт: model={OPENAI_MODEL} base_url={OPENAI_BASE_URL}")
+    app = Application.builder().token(TELEGRAM_BOT_TOKEN).post_init(post_init).build()
+    app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("reset", reset))
+    app.add_handler(CommandHandler("myid", myid))
+    app.add_handler(CommandHandler("wake", force_wake))
+    app.add_handler(CommandHandler("breakdown", force_breakdown))
+    app.add_handler(CommandHandler("drunk", force_drunk))
+    app.add_handler(CommandHandler("normal", force_normal))
+    app.add_handler(CommandHandler("setfriend", force_friend))
+    app.add_handler(CommandHandler("ban", force_ban))
+    app.add_handler(CommandHandler("unban", force_unban))
+    app.add_handler(CommandHandler("chats", show_chats))
+    app.add_handler(CallbackQueryHandler(friend_callback, pattern="^friend_"))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, chat))
+    app.add_handler(MessageHandler(
+        filters.PHOTO | filters.VIDEO | filters.ANIMATION | filters.Sticker.ALL
+        | filters.Document.ALL | filters.AUDIO | filters.VOICE,
+        chat
+    ))
+    app.run_polling(drop_pending_updates=True)
+
+
+if __name__ == "__main__":
+    main()
