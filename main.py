@@ -16,6 +16,7 @@ from telegram.ext import (
     ContextTypes, CallbackQueryHandler
 )
 from openai import OpenAI
+from aiohttp import web
 
 try:
     import imageio_ffmpeg
@@ -42,6 +43,8 @@ INGER_CHAT_ID = os.environ.get("INGER_CHAT_ID", "")
 WHISPER_BASE_URL = os.environ.get("WHISPER_BASE_URL", OPENAI_BASE_URL)
 WHISPER_API_KEY = os.environ.get("WHISPER_API_KEY", OPENAI_API_KEY)
 WHISPER_MODEL = os.environ.get("WHISPER_MODEL", "Systran/faster-whisper-base")
+
+NOTIFY_SECRET = os.environ.get("NOTIFY_SECRET", "")
 
 MSK_PLUS_4 = timezone(timedelta(hours=7))
 INGER_USERNAME = "lNG3R"
@@ -463,6 +466,33 @@ daily_mood = None
 
 MAX_HISTORY = 200
 MAX_USER_MESSAGE_LEN = 4000
+
+# === НОВОЕ: память уведомлений ===
+notif_history = defaultdict(list)
+NOTIF_HISTORY_FILE = "notif_history.json"
+MAX_NOTIF_HISTORY = 50
+
+
+def load_notif_history():
+    try:
+        with open(NOTIF_HISTORY_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        for k, v in data.items():
+            notif_history[int(k)] = v[-MAX_NOTIF_HISTORY:]
+        logging.info(f"Loaded notif_history for {len(notif_history)} chats")
+    except FileNotFoundError:
+        pass
+    except Exception:
+        logging.exception("load_notif_history error")
+
+
+def save_notif_history():
+    try:
+        data = {str(k): v[-MAX_NOTIF_HISTORY:] for k, v in notif_history.items() if v}
+        with open(NOTIF_HISTORY_FILE, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False)
+    except Exception:
+        logging.exception("save_notif_history error")
 
 
 def get_daily_mood():
@@ -1923,11 +1953,93 @@ async def scheduler_loop(app):
         await asyncio.sleep(PING_CHECK_INTERVAL)
 
 
+# === НОВОЕ: HTTP-сервер для MacroDroid ===
+async def start_http_server():
+    port = int(os.environ.get("PORT", "8080"))
+    web_app = web.Application()
+    web_app.router.add_post("/notify", handle_notify)
+    web_app.router.add_get("/notify", handle_notify)
+    web_app.router.add_get("/health", lambda _: web.Response(text="ok"))
+
+    runner = web.AppRunner(web_app)
+    await runner.setup()
+    site = web.TCPSite(runner, "0.0.0.0", port)
+    await site.start()
+    logging.info(f"HTTP notify server started on 0.0.0.0:{port}")
+    return runner
+
+
+async def handle_notify(request):
+    """MacroDroid стучится сюда, когда открыто другое приложение."""
+    if NOTIFY_SECRET:
+        key = request.headers.get("X-Auth-Key", "") or request.query.get("key", "")
+        if key != NOTIFY_SECRET:
+            return web.json_response({"ok": False, "error": "bad key"}, status=403)
+
+    app_name = request.query.get("app", "какое-то приложение")
+    try:
+        body = await request.json()
+        if isinstance(body, dict) and body.get("app"):
+            app_name = body["app"]
+    except Exception:
+        pass
+
+    chat_id = get_inger_chat_id()
+    if chat_id is None:
+        return web.json_response({"ok": False, "error": "inger chat not found"}, status=500)
+
+    prompt = full_prompt() + (
+        f"\n\nИнгер сейчас сидит в приложении «{app_name}» и не отвечает тебе. "
+        f"Напиши ему короткое сообщение в своём стиле — как будто ты заметил, что он залип в другом месте, "
+        f"и хочешь его внимания. Грубовато, собственнически, но без агрессии. "
+        f"1-2 предложения, только русские слова, мужской род для Ингера. "
+        f"Не пиши, что ты бот или что это уведомление."
+    )
+
+    hist = history.get(chat_id, [])
+    last_msgs = [m for m in hist[-6:] if m.get("role") in ("user", "assistant")]
+    if last_msgs:
+        ctx_lines = "\n".join(f"- {m['content'][:200]}" for m in last_msgs)
+        prompt += f"\n\nПоследние сообщения в чате:\n{ctx_lines}"
+
+    prev_notifs = notif_history.get(chat_id, [])
+    if prev_notifs:
+        prev_lines = "\n".join(f"- {t}" for t in prev_notifs[-5:])
+        prompt += (
+            f"\n\nТы уже писал ему уведомления раньше (не повторяйся, придумай новое):\n{prev_lines}"
+        )
+
+    answer = await ask_ai_clean(
+        [{"role": "system", "content": prompt}],
+        max_tokens=150,
+        temperature=0.95,
+        skip_arrival=True,
+        is_inger=True,
+    )
+
+    if not answer:
+        answer = random.choice(FALLBACK_INGER)
+
+    # Помним, что написали — и в основной истории, и в истории уведомлений
+    history[chat_id].append({"role": "assistant", "content": answer, "_ts": time.time()})
+    del history[chat_id][:-MAX_HISTORY]
+    save_history()
+
+    notif_history[chat_id].append(answer)
+    del notif_history[chat_id][:-MAX_NOTIF_HISTORY]
+    save_notif_history()
+
+    logging.info(f"NOTIFY: app={app_name!r} -> {answer[:100]!r}")
+    return web.json_response({"ok": True, "text": answer})
+
+
 async def post_init(app):
     load_chats()
     load_history()
     load_facts()
+    load_notif_history()
     asyncio.create_task(scheduler_loop(app))
+    app.bot_data["http_runner"] = await start_http_server()
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
