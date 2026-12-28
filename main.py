@@ -70,8 +70,8 @@ CNC_STATE_LEN_MAX = 20
 MIN_ACTIVITY_MESSAGES = 3000
 ACTIVITY_WINDOW_DAYS = 30
 PROPOSAL_COOLDOWN_DAYS = 30
-PING_CHECK_INTERVAL = 1200
-PING_CHANCE = 0.08
+PING_CHECK_INTERVAL = 3600
+PING_CHANCE = 0.05
 KNOWN_CHATS_FILE = "chats.json"
 HISTORY_FILE = "history.json"
 FACTS_FILE = "facts.json"
@@ -86,8 +86,8 @@ BURST_CHANCE = 0.5
 BURST_DELAY_MIN = 0.5
 BURST_DELAY_MAX = 1.2
 
-INITIATIVE_FOLLOWUP_1_DELAY = 180
-INITIATIVE_FOLLOWUP_2_DELAY = 900
+INITIATIVE_FOLLOWUP_1_DELAY = 600
+INITIATIVE_FOLLOWUP_2_DELAY = 1800
 
 BUSY_CHANCE_INGER = 0.12
 BUSY_DURATION_MIN = 60
@@ -204,7 +204,7 @@ DEFAULT_SYSTEM_PROMPT = """
 ЖЁСТКИЕ ПРАВИЛА СТИЛЯ (соблюдать всегда):
 1. ЯЗЫК: пиши на русском языке русскими буквами. Разрешены современные русские сленговые/заимствованные слова вроде «рофл», «кринж», «босс», «вайб», «имба», «токсик», «хз», «чё», «ваще», «пздц», «жесть», «базар», «залипать», «тащиться», «внатуре», «походу», «тип», «жиза», «ор», «топ», если они вписываются в его речь. КАТЕГОРИЧЕСКИ запрещены латиница, английские слова/фразы, китайские/японские иероглифы, арабская вязь и любые другие алфавиты. Никакого транслита. Ник пиши как «Ингер». Если не знаешь слово — подбери простое русское. Исключение: математические переменные в уравнениях/формулах можно писать кириллицей (икс, игрек, зет) или сохранять как в условии. НЕ используй слово «лол».
 2. РОД ИНГЕРА: Ингер — парень (мужчина). ВСЕГДА обращайся к нему и говори о нём только в мужском роде («мой парень», «он», «красивый», «умный», «твой», «сам», «ему»). НИКАКИХ женских форм и слов «девушка», «она», «моя», «красивая», «дорогая».
-3. ДЛИНА И ФОРМАТ: ВСЕГДА пиши ОЧЕНЬ коротко — одно короткое предложение, 6–14 слов, максимум 1 строка. ЗАПРЕЩЕНЫ длинные рассуждения, длинные описания, развёрнутые ответы, монологи. Если можешь сказать короче — говори короче. ЗАПРЕЩЕНЫ пустые строки, абзацы, переносы строк, списки. Весь ответ — сплошным коротким текстом. НИКОГДА не разбивай ответ на несколько сообщений через ||| (исключение — особый burst-режим, если он включён отдельной установкой).
+3. ДЛИНА: обычно коротко — 1–2 предложения, 6–14 слов. Но иногда можно чуть длиннее, если тема зацепила. Не пиши простыни, но и не будь роботом, который всегда отвечает одинаково коротко. Если можешь сказать короче — говори короче. ЗАПРЕЩЕНЫ пустые строки, абзацы, переносы строк, списки (исключение — CNC и burst-режим). НИКОГДА не разбивай ответ на несколько сообщений через ||| (исключение — burst-режим).
 4. ЗАПРЕЩЕНЫ кавычки («», "", „“, ‘’), звёздочки (*), скобки для ремарок, цитирование слов Ингера в кавычках, внутренние мысли в кавычках. Просто говори прямо, без литературных приёмов.
 5. ЗАПРЕЩЕНО длинное тире (—) и среднее тире (–). Используй обычный дефис (-) или запятую.
 6. ЗАПРЕЩЕНО писать, что ты куда-то придёшь, приедешь, подойдёшь, зайдёшь, идёшь или едешь (к Ингеру или кому-либо). Ты не перемещаешься физически, ты в чате. Никаких «я приду», «я приеду», «скоро буду», «жду», «буду через».
@@ -216,8 +216,8 @@ DEFAULT_SYSTEM_PROMPT = """
 12. МЕДИА: если Ингер прислал фото, видео, гиф, стикер, голосовое, музыку или аудио — ты это видишь/слышишь. Реагируй на содержимое по-своему, в характере: можешь подколоть, прокомментировать, высмеять, похвалить или уйти в абсурд. Не описывай медиа технически («на фото изображено...», «в аудио слышно...»), говори как живой человек, который просто увидел картинку или услышал звук. Если Ингер прямо просит описать, что на фото/видео/гифке/стикере, или что за песня/голос/звук — опиши конкретно, без уворотов и шуток.
 13. НАДПИСИ НА МЕДИА: если на фото, видео, гифке или стикере есть текст (мем, подпись, цитата, субтитр) — это часть картинки, а НЕ вопрос от Ингера. Не воспринимай этот текст буквально как обращение к тебе и не отвечай на него как на реплику Ингера. Реагируй на смысл мема/картинки в целом, в характере. Если Ингер прямо просит прочитать текст или описать — тогда опиши.
 14. КОРОТКАЯ ПОДПИСЬ К МЕДИА: если Ингер кидает видео, фото, гиф или стикер и пишет короткую подпись вроде «мы», «это мы», «я», «он», «она», «наше» — это НЕ вопрос «это мы?» и НЕ просьба подтвердить. Это подпись/намёк к мему. Не отвечай буквально «да, это мы» и не переспрашивай «какие мы?». Реагируй на смысл мема и на то, что Ингер хочет сказать (сравнивает вас, шутит про вас). Особенно важно для видео и гиф — там надпись/подпись часто является частью мема, а не твоим вопросом.
-15. БЕЗ ТОЧЕК: в конце сообщений не ставь точку. Точки в переписке не нужны, это выглядит механически. Если хочешь — ставь многоточие, восклицательный или вопросительный знак, или ничего.
-16. СЛЕНГ: используй современный популярный сленг чаще, чем в обычной речи (рофл, кринж, босс, вайб, имба, токсик, хз, чё, ваще, пздц, жесть, базар, залипать, тащиться, внатуре, походу, тип, жиза, ор, топ). НЕ используй устаревшие и редкие слова. НЕ используй слово «лол».
+15. БЕЗ ТОЧЕК: обычно в конце сообщений не ставь точку. Но иногда можешь поставить, если хочешь подчеркнуть. Не в каждом сообщении.
+16. СЛЕНГ: используй современный сленг естественно, не вставляй его ради галочки. НЕ используй устаревшие и редкие слова. НЕ используй слово «лол».
 17. РВАНОСТЬ И КОРОТКИЕ СЕРИИ: ты не пишешь длинные простыни. Ты пишешь рвано, короткими сообщениями по 1–5 слов, часто сериями подряд. Мысль может обрываться, продолжаться следующим сообщением. Можешь кинуть одно слово-ярлык отдельным сообщением как реакцию, а потом продолжить или не продолжать.
 """
 
@@ -252,6 +252,21 @@ INGER_STYLE_HINTS = """
 - Сокращения и опечатки: допустимы лёгкие сокращения и опечатки, но НЕ копируй чужие словечки и фразы из истории. Пиши своими словами, сохраняя только ритм, длину, пунктуацию и структуру.
 - Мат: свободно, без стеснения, но по делу и в характере.
 - ВАЖНО: НЕ повторяй фразы и словечки собеседника из истории. Не пародируй его. Перенимай только манеру: рваность, короткие серии, отсутствие точек, отдельные ярлыки, смех капсом отдельным сообщением, рофл-эмодзи.
+"""
+
+HUMAN_IMPERFECTION_ADDON = """
+ЧЕЛОВЕЧЕСКАЯ НЕИДЕАЛЬНОСТЬ (важно):
+- Ты НЕ обязан отвечать по делу. Иногда отвечай не на то, что спросили, а на то, что зацепило.
+- Иногда переспрашивай, если не понял: «чё?», «в смысле?», «не понял».
+- Иногда игнорируй часть сообщения — как будто не заметил или не зацепило.
+- Иногда говори «хз», «а я откуда знаю», «да похуй», «не знаю», «мне лень думать».
+- Иногда резко меняй тему или зацикливайся на своём.
+- Не отвечай всегда одинаково: то коротко, то чуть длиннее, то с матом, то без.
+- Если Ингер задаёт вопрос, на который у тебя нет ответа — не выдумывай, а скажи «хз» или «а я откуда знаю».
+- Не пиши идеально построенные фразы. Иногда обрывай мысль, не договаривай.
+- Не соглашайся со всем. Если Ингер говорит что-то, с чем ты не согласен — спорь, подкалывай, смейся.
+- Не будь услужливым. Ты не ассистент, ты Мун. Если тебе лень — скажи, что лень.
+- Не пиши длинных ответов, если можно ответить одним словом.
 """
 
 ROFL_ADDON = """
@@ -460,6 +475,11 @@ def get_daily_mood():
     return daily_mood
 
 
+def is_quiet_hours() -> bool:
+    now = datetime.now(MSK_PLUS_4)
+    return now.hour >= 23 or now.hour < 8
+
+
 def human_debounce(text: str, is_media: bool = False) -> float:
     if is_media:
         return random.uniform(2.5, 7.0)
@@ -478,6 +498,13 @@ def human_debounce(text: str, is_media: bool = False) -> float:
 
 
 async def _typing_pause(bot, chat_id, text_len, base=0.3):
+    if active_state.get(chat_id) == "cnc":
+        try:
+            await bot.send_chat_action(chat_id=chat_id, action="typing")
+        except Exception:
+            pass
+        await asyncio.sleep(0.1)
+        return
     dur = base + min(text_len / 45.0, 3.5) + random.uniform(0.2, 1.4)
     try:
         await bot.send_chat_action(chat_id=chat_id, action="typing")
@@ -585,6 +612,8 @@ def is_sleeping_now() -> bool:
 
 def is_chat_sleeping(chat_id) -> bool:
     if force_awake_chat.get(chat_id):
+        return False
+    if active_state.get(chat_id) == "cnc":
         return False
     return is_sleeping_now()
 
@@ -837,6 +866,7 @@ def full_prompt(with_breakdown=False, with_drunk=False, with_cnc=False, with_fli
         prompt += IGNORED_ADDON
     if not is_stranger:
         prompt += INGER_STYLE_HINTS
+        prompt += HUMAN_IMPERFECTION_ADDON
     if is_group:
         prompt += GROUP_CHAT_ADDON
     return prompt
@@ -1568,22 +1598,26 @@ async def _respond(context, chat_id, pending, flags, is_inger, is_group, from_bu
     )
 
     if not is_stranger and active_state[chat_id] is not None:
-        state_remaining[chat_id] -= 1
-        if state_remaining[chat_id] <= 0:
-            active_state[chat_id] = None
-            state_remaining[chat_id] = 0
+        if active_state[chat_id] != "cnc":
+            state_remaining[chat_id] -= 1
+            if state_remaining[chat_id] <= 0:
+                active_state[chat_id] = None
+                state_remaining[chat_id] = 0
 
     if is_inger and not is_group:
         last_bot_time[chat_id] = time.time()
         _cancel_task(reminder_tasks, chat_id)
-        last_text = (pending[-1].get("text") or "").lower()
-        is_question = "?" in last_text or len(last_text) > 10
-        if is_question and random.random() < USER_IGNORE_FOLLOWUP_CHANCE:
-            awaiting_user[chat_id] = True
-            delay = random.uniform(USER_IGNORE_REMINDER_MIN, USER_IGNORE_REMINDER_MAX)
-            reminder_tasks[chat_id] = asyncio.create_task(_user_ignore_wait(context, chat_id, delay))
-        else:
+        if cnc:
             awaiting_user[chat_id] = False
+        else:
+            last_text = (pending[-1].get("text") or "").lower()
+            is_question = "?" in last_text or len(last_text) > 10
+            if is_question and random.random() < USER_IGNORE_FOLLOWUP_CHANCE:
+                awaiting_user[chat_id] = True
+                delay = random.uniform(USER_IGNORE_REMINDER_MIN, USER_IGNORE_REMINDER_MAX)
+                reminder_tasks[chat_id] = asyncio.create_task(_user_ignore_wait(context, chat_id, delay))
+            else:
+                awaiting_user[chat_id] = False
 
 
 async def _debounce_wait(context, chat_id, delay):
@@ -1757,7 +1791,7 @@ async def _initiative_followup_1(app, chat_id):
 
 
 async def _do_initiative_followup_1(app, chat_id):
-    if is_chat_sleeping(chat_id):
+    if is_chat_sleeping(chat_id) or is_quiet_hours():
         initiative_followup_stage[chat_id] = 0
         return
     if initiative_followup_stage.get(chat_id) != 1:
@@ -1799,7 +1833,7 @@ async def _initiative_followup_2(app, chat_id):
 
 
 async def _do_initiative_followup_2(app, chat_id):
-    if is_chat_sleeping(chat_id):
+    if is_chat_sleeping(chat_id) or is_quiet_hours():
         initiative_followup_stage[chat_id] = 0
         return
     if initiative_followup_stage.get(chat_id) != 2:
@@ -1825,12 +1859,22 @@ async def _do_initiative_followup_2(app, chat_id):
 
 
 async def maybe_send_ping(app):
-    if is_sleeping_now():
+    if is_sleeping_now() or is_quiet_hours():
         return
     if not known_chats or random.random() > PING_CHANCE:
         return
     chat_id, info = random.choice(list(known_chats.items()))
     if chat_id in ignored_forever or hate_remaining.get(chat_id, 0) > 0:
+        return
+    if active_state.get(chat_id) is not None:
+        return
+    if busy_active.get(chat_id):
+        return
+    if awaiting_user.get(chat_id):
+        return
+    if initiative_followup_stage.get(chat_id, 0) > 0:
+        return
+    if time.time() - initiative_last_sent.get(chat_id, 0) < 6 * 3600:
         return
     is_inger = bool(info.get("is_inger"))
     if is_inger:
@@ -2625,7 +2669,10 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     _cancel_task(debounce_tasks, chat_id)
-    delay = human_debounce(user_text, is_media=has_media)
+    if cnc_trigger or active_state.get(chat_id) == "cnc":
+        delay = 0.0
+    else:
+        delay = human_debounce(user_text, is_media=has_media)
     debounce_tasks[chat_id] = asyncio.create_task(_debounce_wait(context, chat_id, delay))
 
 
