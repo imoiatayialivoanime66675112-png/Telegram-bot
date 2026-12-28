@@ -3,3 +3,4 @@ openai>=1.40.0
 Pillow
 imageio-ffmpeg
 opencv-python-headless
+aiohttp>=3.9.0
