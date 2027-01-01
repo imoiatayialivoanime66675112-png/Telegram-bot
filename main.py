@@ -57,7 +57,7 @@ ROFL_CHANCE = 0.05
 ROFL_STATE_LEN_MIN = 1
 ROFL_STATE_LEN_MAX = 2
 REACTION_EMOJI = "👅"
-ROFL_EMOJIS = ["😡", "🥺", "🙄", "😈"]
+ROFL_EMOJIS = ["😡"]
 
 GROUP_REPLY_CHANCE = 0.012
 GROUP_FRIEND_REPLY_CHANCE = 0.3
@@ -122,6 +122,12 @@ TRANSIENT_MOOD_CHANCE = 0.10
 MAX_HISTORY = 200
 MAX_USER_MESSAGE_LEN = 4000
 MAX_NOTIF_HISTORY = 50
+
+IRIS_RP_COMMANDS = [
+    "поцеловать", "погладить", "обнять", "ударить", "укусить",
+    "лизнуть", "прижать", "щипнуть", "отпихнуть", "шлёпнуть",
+    "таскать за волосы", "пожать руку"
+]
 
 BUSY_REASONS = [
     "отходил поел", "был в душе", "залипал в телефон", "с кентами базарил",
@@ -595,6 +601,53 @@ def _cancel_task(task_dict, chat_id):
             pass
 
 
+# === ВОССТАНОВЛЕНО: human_debounce ===
+def human_debounce(text: str, is_media: bool = False) -> float:
+    if is_media:
+        return random.uniform(2.5, 7.0)
+    if text.endswith("?"):
+        return random.uniform(1.8, 5.0)
+    if text.endswith("!"):
+        return random.uniform(0.8, 2.5)
+    if len(text) < 6:
+        return random.uniform(0.7, 2.0)
+    r = random.random()
+    if r < 0.08:
+        return random.uniform(0.5, 1.0)
+    if r < 0.88:
+        return random.uniform(1.2, 4.0)
+    return random.uniform(5.0, 9.0)
+
+
+# === ВОССТАНОВЛЕНО: _typing_pause ===
+async def _typing_pause(bot, chat_id, text_len, base=0.3):
+    if active_state.get(chat_id) == "cnc":
+        try:
+            await bot.send_chat_action(chat_id=chat_id, action="typing")
+        except Exception:
+            pass
+        await asyncio.sleep(0.1)
+        return
+    dur = base + min(text_len / 45.0, 3.5) + random.uniform(0.2, 1.4)
+    try:
+        await bot.send_chat_action(chat_id=chat_id, action="typing")
+    except Exception:
+        pass
+    await asyncio.sleep(dur)
+
+
+# === ВОССТАНОВЛЕНО: detect_iris_rp ===
+def detect_iris_rp(text: str, bot_username: str):
+    t = (text or "").lower()
+    bot_mentioned = (bot_username and f"@{bot_username.lower()}" in t) or "мун" in t or "moon" in t
+    if not bot_mentioned:
+        return None
+    for cmd in IRIS_RP_COMMANDS:
+        if cmd in t:
+            return cmd
+    return None
+
+
 def register_chat(update: Update):
     chat = update.effective_chat
     if chat.type in ("group", "supergroup"):
@@ -1007,6 +1060,10 @@ def clean_answer(text: str, skip_arrival=False, preserve_newlines=False, keep_bu
     if not text:
         return ""
 
+    # === ВОССТАНОВЛЕНО: фильтр "Я тут" / "Я здесь" / "Тут" ===
+    if text.lower().strip(". ") in ("я тут", "я здесь", "тут"):
+        return ""
+
     if max_words and not allow_all_caps:
         text = _enforce_max_words(text, max_words)
 
@@ -1014,6 +1071,9 @@ def clean_answer(text: str, skip_arrival=False, preserve_newlines=False, keep_bu
         text = _fix_caps(text, allow_lower=is_drunk)
 
     text = _postprocess_human(text, is_drunk=is_drunk, allow_lower=is_drunk)
+
+    if text.lower().strip(". ") in ("я тут", "я здесь", "тут"):
+        return ""
     return text
 
 
@@ -1495,7 +1555,6 @@ async def _send_answer_parts(bot, chat_id, answer, is_cnc, skip_arrival, reply_t
                                      orig=cleaned, typo=typo_text):
                     try:
                         await asyncio.sleep(random.uniform(2.0, 5.0))
-                        # отредактировать можно только если успели; отправляем исправление
                         await bot.edit_message_text(chat_id=chat_id, message_id=msg_id, text=orig)
                     except Exception:
                         pass
@@ -1630,9 +1689,10 @@ async def _respond(context, chat_id, pending, flags, is_inger, is_group, from_bu
     if not answer:
         answer = random.choice(FALLBACK_INGER if is_inger else FALLBACK_STRANGER)
 
-    if flags.get("rofl") and random.random() < 0.35:
-        if not any(e in answer for e in ROFL_EMOJIS) and "😈" not in answer:
-            answer = answer.rstrip() + " 😡"
+    # === ИЗМЕНЕНО: ROFL_EMOJIS = ["😡"], логика как в старом (85% шанс) ===
+    if flags.get("rofl"):
+        if not any(e in answer for e in ROFL_EMOJIS) and random.random() < 0.85:
+            answer = answer.rstrip() + " " + random.choice(ROFL_EMOJIS)
 
     if burst_mode and "|||" not in answer:
         burst_mode = False
@@ -2607,6 +2667,41 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if not (trigger_breakdown or trigger_drunk or trigger_cnc or trigger_rofl or dirty_request_now):
                 trigger_flip = random.random() < BIPOLAR_FLIP_CHANCE
         mention_inger = False
+
+    # === ВОССТАНОВЛЕНО: RP-система ===
+    rp_cmd = detect_iris_rp(user_text, bot_username)
+    if rp_cmd is not None:
+        if is_inger:
+            prompt = (DEFAULT_SYSTEM_PROMPT +
+                f"\n\nИнгер сделал тебе РП-действие: «{rp_cmd}». Ответь коротко, в своём стиле - грубовато, но без агрессии. Только русские слова, мужской род.")
+            if trigger_cnc:
+                prompt += CNC_ADDON
+            elif trigger_breakdown:
+                prompt += BREAKDOWN_ADDON
+            elif trigger_rofl:
+                prompt += ROFL_ADDON
+            elif trigger_flip:
+                prompt += BIPOLAR_FLIP_ADDON
+        elif hate_mode:
+            prompt = DEFAULT_SYSTEM_PROMPT + HATEFUL_ADDON + f"\n\nЭтот человек сделал тебе РП-действие: «{rp_cmd}». Ответь агрессивно. Только русские слова."
+        elif is_friend:
+            prompt = DEFAULT_SYSTEM_PROMPT + GROUP_FRIEND_ADDON + f"\n\nТвой друг сделал тебе РП-действие: «{rp_cmd}». Ответь по-дружески. Только русские слова."
+        elif is_vouched:
+            prompt = DEFAULT_SYSTEM_PROMPT + f"\n\nПосторонний (от Ингера) сделал РП: «{rp_cmd}». Ответь без крайней агрессии. Только русские слова."
+        else:
+            prompt = DEFAULT_SYSTEM_PROMPT + f"\n\nПосторонний сделал РП: «{rp_cmd}». Ответь грубо и презрительно. Только русские слова."
+        answer = await ask_ai_clean([{"role": "system", "content": prompt}],
+                                    max_tokens=600 if trigger_cnc else 300,
+                                    temperature=1.0 if trigger_cnc else 0.95,
+                                    skip_arrival=trigger_cnc or dirty_request_now,
+                                    preserve_newlines=False, is_inger=not is_stranger,
+                                    presence_penalty=0.8 if trigger_cnc else 0.6,
+                                    frequency_penalty=0.6 if trigger_cnc else 0.4)
+        if answer:
+            await update.message.reply_text(answer)
+        if hate_mode and sender_id is not None:
+            register_hate_reply(sender_id, sender_username)
+        return
 
     praise_inger_trigger = is_group and is_stranger and is_inger_mentioned(user_text) and not hate_mode
     moon_trigger = is_group and is_moon_mentioned(user_text)
