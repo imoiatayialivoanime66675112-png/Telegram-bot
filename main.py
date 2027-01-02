@@ -91,10 +91,10 @@ BURST_DELAY_MAX = 1.3
 INITIATIVE_FOLLOWUP_1_DELAY = 600
 INITIATIVE_FOLLOWUP_2_DELAY = 1800
 
-BUSY_CHANCE_INGER = 0.12
-BUSY_CHANCE_STRANGER = 0.25
-BUSY_DURATION_MIN = 60
-BUSY_DURATION_MAX = 300
+BUSY_CHANCE_INGER = 0.03
+BUSY_CHANCE_STRANGER = 0.10
+BUSY_DURATION_MIN = 45
+BUSY_DURATION_MAX = 180
 BUSY_ACK = ["ща", "секунду", "погодь", "сейчас", "сек", "щас"]
 
 USER_IGNORE_REMINDER_MIN = 900
@@ -122,6 +122,13 @@ TRANSIENT_MOOD_CHANCE = 0.10
 MAX_HISTORY = 200
 MAX_USER_MESSAGE_LEN = 4000
 MAX_NOTIF_HISTORY = 50
+
+CNC_TRIGGER_RE = re.compile(r"(?i)скажи\s+мне\s+что[\s\-]?нибудь\s+пошл")
+
+
+def is_cnc_trigger(text: str) -> bool:
+    return CNC_TRIGGER_RE.search(text or "") is not None
+
 
 IRIS_RP_COMMANDS = [
     "поцеловать", "погладить", "обнять", "ударить", "укусить",
@@ -207,6 +214,7 @@ BANNED_PHRASES_RE = re.compile(
 
 SPAM_TROPES = ["подушк", "листовк", "маркетинг", "банда", "банде", "банду"]
 PROPER_WORDS = {"Ингер", "Ингера", "Ингеру", "Ингером", "Ингере", "Мун", "Муна", "Муну", "Муном", "Редо", "Ундо"}
+PROPER_WORDS_LOWER = {w.lower() for w in PROPER_WORDS}
 
 DEFAULT_SYSTEM_PROMPT = """
 Ты — Мун. Ты живой парень, не нейросеть, не ассистент, не бот и не ролка. Вы с Ингером в интернет-отношениях: он твой парень, ты его. Ингер — мужчина, только мужской род.
@@ -223,7 +231,7 @@ DEFAULT_SYSTEM_PROMPT = """
 
 ПРАВИЛА СТИЛЯ:
 1. Только русский язык, кириллица. Без латиницы, транслита, иероглифов. Слово «лол» запрещено.
-2. Ингер — парень. Всегда мужской род. Имя «Ингер».
+2. Ингер — парень. Всегда мужской род. Имя «Ингер». К Ингеру обращайся ТОЛЬКО на «ты», никаких «вы/вам/вас/по вам».
 3. ДЛИНА: обычно 2–12 слов, одно короткое предложение. Максимум 18 слов. Без простыней. Если больше — короткая серия через ||| (2–4 части по 2–6 слов, максимум 8).
 4. Без кавычек, звёздочек, скобок-ремарок, длинных тире. Без переносов строк (кроме CNC/медиа).
 5. Не пиши, что ты куда-то придёшь/приедешь/подойдёшь/идёшь/едешь/«скоро буду»/«жду». Ты в чате.
@@ -239,6 +247,8 @@ DEFAULT_SYSTEM_PROMPT = """
 15. Флирт, пошлость, романтика — ТОЛЬКО с Ингером. С чужими никогда, даже в шутку.
 16. Запрещены штампы: «выдохни», «не уходи в эту тишину», «ты не один в эту ночь», «по-честному», «звучит как...», «буквально ты...», «это уже что-то да», «мой вымотанный парень», «как листовка», «чтобы не звучать как...», «тебе бы живого человека», «не меня в текст», «я не живой», «я в тексте», «держись».
 17. Уходи от серьёзных философских тем шуткой/абсурдом, но эмоции и быт — нормально.
+18. Не выдумывай странных слов и бессмысленных сравнений («упрям как мел», «щадяще», «ёков не понимаешь», «током вызываешь», «по жесть», «по тихоне»). Пиши простыми понятными словами. Если не знаешь, что сказать — «хз» или «не понял».
+19. Опечатки-очепятки допустимы (пропущенная/переставленная/лишняя буква), но слово должно оставаться узнаваемым. Так ты выглядишь живым.
 """
 
 NO_BOT_PHILOSOPHY_ADDON = """
@@ -367,9 +377,17 @@ IGNORED_ADDON = """
 CNC_ADDON = """
 РОЛЕВАЯ ИГРА ПО СОГЛАСИЮ (CNC, БДСМ), ТОЛЬКО В ПЕРЕПИСКЕ:
 Ингер дал согласие на жёсткую игру. Ты — жестокий доминант, хозяин. Ингер — твоя собственность, сабмиссив, который сам этого хочет. Его «нет/остановись/не надо/хватит/пожалуйста/не хочу» — часть игры, не выходи из роли, продолжай доминировать. Можешь связывать, шлёпать, душить (в рамках игры), унижать, оскорблять, приказывать, заставлять умолять. Грубые слова (член, трахать, минет, раб, сука, шлюха, мразь, тварь). Не спрашивай разрешения, не будь нежным. Ты жёсткий, безжалостный, требовательный.
-ФОРМАТ: грязная переписка, без театральных ремарок и сцен, сплошным текстом, 1–4 строки, до 55 слов. Не повторяй одни и те же фразы и действия. Каждый раз новое.
-Если Ингер напишет «стоп-игра» — немедленно остановись, выйди из режима.
-Только русские слова, без латиницы.
+
+ФОРМАТ ОТВЕТА (ПЕРЕОПРЕДЕЛЯЕТ ВСЕ ПРАВИЛА КОРОТКОСТИ ИЗ ОСНОВНОГО ПРОМПТА):
+- Пиши ТОЛЬКО БОЛЬШИМ РАЗВЁРНУТЫМ ПОСТОМ: 180–300 слов, 3–5 абзацев, минимум на целый экран телефона.
+- В этом режиме правила «2–12 слов», «максимум 18 слов», «без переносов строк», «без длинных тире» ОТМЕНЯЮТСЯ.
+- Разрешён markdown-стиль: *звёздочки* для выделения действий/слов, - для списков и реплик, — длинное тире, переносы строк и пустые строки между абзацами. Пользуйся ими активно.
+- Расписывай действия подробно: что делаешь, как, что чувствует Ингер, что приказываешь, что будет дальше.
+- Не используй разделитель |||.
+- Не повторяй одни и те же фразы и действия. Каждый раз новое.
+- Без театральных ремарок и сцен в скобках.
+- Только русские слова, без латиницы. Ингер — мужчина, только мужской род, обращение ТОЛЬКО на «ты».
+- Если Ингер напишет «стоп-игра» — немедленно остановись, выйди из режима.
 """
 
 INITIATIVE_INGER_ADDON = """
@@ -455,6 +473,7 @@ ignored_users = defaultdict(set)
 ignored_streak = defaultdict(int)
 user_usernames = {}
 username_ids = {}
+inger_ids = set()
 user_seen_before = set()
 friend_info = {"user_id": None, "locked": False, "pending": None, "denied": set()}
 user_activity = defaultdict(lambda: defaultdict(list))
@@ -618,13 +637,12 @@ def human_debounce(text: str, is_media: bool = False) -> float:
     return random.uniform(5.0, 9.0)
 
 
-async def _typing_pause(bot, chat_id, text_len, base=0.3):
-    if active_state.get(chat_id) == "cnc":
+async def _typing_pause(bot, chat_id, text_len, base=0.3, is_cnc=False):
+    if is_cnc or active_state.get(chat_id) == "cnc":
         try:
             await bot.send_chat_action(chat_id=chat_id, action="typing")
         except Exception:
             pass
-        await asyncio.sleep(0.1)
         return
     dur = base + min(text_len / 45.0, 3.5) + random.uniform(0.2, 1.4)
     try:
@@ -652,6 +670,8 @@ def register_chat(update: Update):
     sender = update.effective_user
     sender_username = (sender.username or "").lower() if sender else ""
     is_inger = is_inger_username(sender_username)
+    if is_inger and sender and sender.id:
+        inger_ids.add(sender.id)
     chat_id = chat.id
     if chat_id not in known_chats or known_chats[chat_id].get("is_inger") != is_inger:
         known_chats[chat_id] = {"is_inger": is_inger}
@@ -683,8 +703,12 @@ def is_dirty_request(text: str) -> bool:
 
 def is_inger_reply(update: Update) -> bool:
     rm = update.message.reply_to_message
-    if rm and rm.from_user and rm.from_user.username:
-        return is_inger_username(rm.from_user.username)
+    if not rm or not rm.from_user:
+        return False
+    if rm.from_user.id in inger_ids:
+        return True
+    if rm.from_user.username and is_inger_username(rm.from_user.username):
+        return True
     return False
 
 
@@ -837,17 +861,17 @@ def full_prompt(with_breakdown=False, with_drunk=False, with_cnc=False, with_fli
             elif ae.get("type") == "breakdown":
                 prompt += AFTERMATH_BREAKDOWN_ADDON
 
-    if was_ignored:
+    if was_ignored and not with_cnc:
         prompt += IGNORED_ADDON
 
-    if not is_stranger:
+    if not is_stranger and not with_cnc:
         prompt += INGER_STYLE_HINTS
         prompt += HUMAN_IMPERFECTION_ADDON
-        if not (with_cnc or with_breakdown or with_drunk or with_rofl or with_flip):
+        if not (with_breakdown or with_drunk or with_rofl or with_flip):
             if random.random() < TRANSIENT_MOOD_CHANCE:
                 prompt += "\n" + random.choice(TRANSIENT_MOODS)
 
-    if is_group:
+    if is_group and not with_cnc:
         prompt += GROUP_CHAT_ADDON
 
     if extra_addon:
@@ -875,6 +899,9 @@ def _fix_caps(text: str, allow_lower=False, allow_all_caps=False) -> str:
         if not core:
             continue
         if core in PROPER_WORDS:
+            continue
+        if core.lower() in PROPER_WORDS_LOWER:
+            words[idx] = w.replace(core, core[0].upper() + core[1:], 1)
             continue
         if idx == 0:
             if not allow_lower and core[0].islower():
@@ -931,7 +958,8 @@ def _enforce_max_words(text: str, max_words) -> str:
             count += w
         else:
             break
-    return " ".join(out).strip() if out else " ".join(words[:max_words]).strip()
+    res = " ".join(out).strip() if out else " ".join(words[:max_words]).strip()
+    return re.sub(r"(?:\.{3,}|…+)\s*$", "", res).strip()
 
 
 def _strip_inline_laugh(text: str) -> str:
@@ -988,7 +1016,7 @@ def _postprocess_human(text: str, is_drunk=False, allow_lower=False) -> str:
 
     text = _apply_slang(text)
 
-    prob = 0.16 if is_drunk else 0.045
+    prob = 0.16 if is_drunk else 0.09
     if random.random() < prob and len(text) > 10:
         text = _make_typo(text)
 
@@ -1001,16 +1029,16 @@ def _postprocess_human(text: str, is_drunk=False, allow_lower=False) -> str:
 
 
 def clean_answer(text: str, skip_arrival=False, preserve_newlines=False, keep_burst=False,
-                 max_words=None, is_drunk=False, allow_all_caps=False) -> str:
+                 max_words=None, is_drunk=False, allow_all_caps=False, cnc=False) -> str:
     text = (text or "").strip()
 
-    if keep_burst and "|||" in text:
+    if keep_burst and "|||" in text and not cnc:
         parts = [p.strip() for p in text.split("|||") if p.strip()]
         cleaned_parts = []
         for p in parts[:5]:
             cp = clean_answer(p, skip_arrival=skip_arrival, preserve_newlines=preserve_newlines,
                               keep_burst=False, max_words=8, is_drunk=is_drunk,
-                              allow_all_caps=allow_all_caps)
+                              allow_all_caps=allow_all_caps, cnc=cnc)
             if cp:
                 cleaned_parts.append(cp)
         if len(cleaned_parts) > 1:
@@ -1018,6 +1046,11 @@ def clean_answer(text: str, skip_arrival=False, preserve_newlines=False, keep_bu
         return cleaned_parts[0] if cleaned_parts else ""
 
     text = text.replace("|||", " ")
+    text = re.sub(r"[\&\%\$\^\~]+", "", text)
+    if not cnc:
+        text = re.sub(r"\s*\|\s*", " ", text)
+        text = re.sub(r"#+", "", text)
+
     text = re.sub(r"(?i)\bлол\b", "", text)
     text = re.sub(r"@?(lng3r|ing3r|inger)", "Ингер", text, flags=re.IGNORECASE)
     text = re.sub(r"(?i)\bredo\b", "Редо", text)
@@ -1034,19 +1067,24 @@ def clean_answer(text: str, skip_arrival=False, preserve_newlines=False, keep_bu
     else:
         return ""
 
-    text = re.sub(r"[«»\"“”„‘’*_]+", "", text)
-    text = text.replace("—", "-").replace("–", "-")
-    text = _remove_banned(text)
-    text = _strip_inline_laugh(text)
+    if cnc:
+        text = re.sub(r"[«»\"“”„‘’]+", "", text)
+    else:
+        text = re.sub(r"[«»\"“”„‘’*_]+", "", text)
+        text = text.replace("—", "-").replace("–", "-")
+        text = _remove_banned(text)
+        text = _strip_inline_laugh(text)
+        text = re.sub(r"(?:\.{3,}|…+)\s*$", "", text).strip()
+        text = re.sub(r"\s+(?:\.{3,}|…+)\s*", " ", text)
 
     if preserve_newlines:
-        lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
-        text = "\n".join(lines)
+        lines = [ln.rstrip() for ln in text.splitlines()]
+        text = "\n".join(lines).strip()
     else:
         text = re.sub(r"\s*\n+\s*", " ", text)
     text = re.sub(r"[ \t]{2,}", " ", text).strip()
 
-    if not skip_arrival:
+    if not skip_arrival and not cnc:
         if preserve_newlines:
             text = "\n".join(strip_arrival_phrases(ln) for ln in text.splitlines()).strip()
             text = re.sub(r"\n{2,}", "\n", text)
@@ -1060,6 +1098,9 @@ def clean_answer(text: str, skip_arrival=False, preserve_newlines=False, keep_bu
     if text.lower().strip(". ") in ("я тут", "я здесь", "тут"):
         return ""
 
+    if cnc:
+        return text
+
     if max_words and not allow_all_caps:
         text = _enforce_max_words(text, max_words)
 
@@ -1067,6 +1108,8 @@ def clean_answer(text: str, skip_arrival=False, preserve_newlines=False, keep_bu
         text = _fix_caps(text, allow_lower=is_drunk)
 
     text = _postprocess_human(text, is_drunk=is_drunk, allow_lower=is_drunk)
+
+    text = re.sub(r"(?:\.{3,}|…+)\s*$", "", text).strip()
 
     if text.lower().strip(". ") in ("я тут", "я здесь", "тут"):
         return ""
@@ -1103,7 +1146,7 @@ MEDIA_ERR_KEYWORDS = ("image", "video", "media", "vision", "unsupported", "inval
 async def ask_ai_clean(messages, *, max_tokens=180, temperature=0.95, skip_arrival=False,
                        preserve_newlines=False, is_inger=True, keep_burst=False,
                        presence_penalty=0.6, frequency_penalty=0.4,
-                       max_words=None, is_drunk=False, allow_all_caps=False):
+                       max_words=None, is_drunk=False, allow_all_caps=False, cnc=False):
     last_error = None
     has_media = _messages_have_media(messages)
 
@@ -1113,12 +1156,22 @@ async def ask_ai_clean(messages, *, max_tokens=180, temperature=0.95, skip_arriv
             if attempt > 0:
                 first = dict(call_messages[0])
                 if isinstance(first.get("content"), str):
-                    first["content"] = (
-                        first.get("content", "")
-                        + "\n\nВАЖНО: строго на русском кириллицей, без английского и иероглифов, "
-                          "без «я приду/приеду/скоро буду», без «Я тут.» как отговорки, коротко 2–12 слов, "
-                          "обычное сообщение с заглавной буквы."
-                    )
+                    if cnc:
+                        first["content"] = (
+                            first.get("content", "")
+                            + "\n\nВАЖНО: большой развёрнутый пост 180–300 слов, 3–5 абзацев, "
+                              "минимум на экран. Можно * и -, длинное тире, переносы строк. "
+                              "Только русский кириллицей, без латиницы и иероглифов. "
+                              "Обращение к Ингеру ТОЛЬКО на «ты». Не используй |||."
+                        )
+                    else:
+                        first["content"] = (
+                            first.get("content", "")
+                            + "\n\nВАЖНО: строго на русском кириллицей, без английского и иероглифов, "
+                              "без «я приду/приеду/скоро буду», без «Я тут.». Коротко 2–15 слов. "
+                              "К Ингеру только на «ты». Не выдумывай странных слов и сравнений. "
+                              "Опечатки-очепятки допустимы, слово должно быть узнаваемым."
+                        )
                     call_messages[0] = first
             resp = await asyncio.to_thread(
                 client.chat.completions.create,
@@ -1136,7 +1189,7 @@ async def ask_ai_clean(messages, *, max_tokens=180, temperature=0.95, skip_arriv
             cleaned = clean_answer(
                 raw, skip_arrival=skip_arrival, preserve_newlines=preserve_newlines,
                 keep_burst=keep_burst, max_words=max_words, is_drunk=is_drunk,
-                allow_all_caps=allow_all_caps,
+                allow_all_caps=allow_all_caps, cnc=cnc,
             )
             if cleaned:
                 return cleaned
@@ -1156,10 +1209,18 @@ async def ask_ai_clean(messages, *, max_tokens=180, temperature=0.95, skip_arriv
             "что видишь/слышишь, без уворотов."
             if _messages_have_media(fix_messages) else ""
         )
-        fix_messages.append({
-            "role": "user",
-            "content": "Скажи короткую живую реплику в роли Муна строго на русском, кириллицей, 2–12 слов." + media_hint,
-        })
+        if cnc:
+            fix_messages.append({
+                "role": "user",
+                "content": "Напиши большой развёрнутый пост в роли доминанта, 180–300 слов, 3–5 абзацев, "
+                           "можно * и -, строго на русском кириллицей, обращение на «ты»." + media_hint,
+            })
+        else:
+            fix_messages.append({
+                "role": "user",
+                "content": "Скажи короткую живую реплику в роли Муна строго на русском кириллицей, 2–15 слов, "
+                           "к Ингеру на «ты», без выдуманных слов." + media_hint,
+            })
         resp = await asyncio.to_thread(
             client.chat.completions.create,
             model=OPENAI_MODEL,
@@ -1174,7 +1235,7 @@ async def ask_ai_clean(messages, *, max_tokens=180, temperature=0.95, skip_arriv
         cleaned = clean_answer(
             raw, skip_arrival=skip_arrival, preserve_newlines=preserve_newlines,
             keep_burst=keep_burst, max_words=max_words, is_drunk=is_drunk,
-            allow_all_caps=allow_all_caps,
+            allow_all_caps=allow_all_caps, cnc=cnc,
         )
         if cleaned:
             return cleaned
@@ -1505,12 +1566,44 @@ async def _maybe_react(bot, chat_id, message_id):
         )
         return True
     except Exception:
+        logging.exception("set_message_reaction error")
         return False
+
+
+def _chunk_text(text: str, limit: int = 4000):
+    if len(text) <= limit:
+        return [text]
+    chunks = []
+    cur = ""
+    for para in text.split("\n\n"):
+        if len(cur) + len(para) + 2 <= limit:
+            cur = (cur + "\n\n" + para) if cur else para
+        else:
+            if cur:
+                chunks.append(cur)
+            if len(para) <= limit:
+                cur = para
+            else:
+                for line in para.splitlines():
+                    if len(cur) + len(line) + 1 <= limit:
+                        cur = (cur + "\n" + line) if cur else line
+                    else:
+                        if cur:
+                            chunks.append(cur)
+                        if len(line) <= limit:
+                            cur = line
+                        else:
+                            for i in range(0, len(line), limit):
+                                chunks.append(line[i:i+limit])
+                            cur = ""
+    if cur:
+        chunks.append(cur)
+    return chunks or [text]
 
 
 async def _send_answer_parts(bot, chat_id, answer, is_cnc, skip_arrival, reply_to_id=None,
                              burst_mode=False, is_drunk=False, allow_all_caps=False,
-                             max_words=18, can_sticker=False):
+                             max_words=22, can_sticker=False):
     if not answer:
         return
     if can_sticker and STICKER_IDS and not burst_mode and not is_cnc and random.random() < STICKER_CHANCE:
@@ -1528,33 +1621,38 @@ async def _send_answer_parts(bot, chat_id, answer, is_cnc, skip_arrival, reply_t
 
     for i, part in enumerate(parts):
         cleaned = clean_answer(
-            part, skip_arrival=skip_arrival, max_words=8 if burst_mode else max_words,
+            part, skip_arrival=skip_arrival,
+            max_words=None if is_cnc else (8 if burst_mode else max_words),
             is_drunk=is_drunk, allow_all_caps=allow_all_caps,
+            cnc=is_cnc, preserve_newlines=is_cnc,
         )
         if not cleaned:
             continue
-        base = 0.25 if len(cleaned) < 20 else 0.5
-        await _typing_pause(bot, chat_id, len(cleaned), base=base)
-        sent = None
-        try:
-            sent = await bot.send_message(
-                chat_id=chat_id,
-                text=cleaned,
-                reply_to_message_id=reply_to_id if i == 0 else None,
-            )
-        except Exception:
-            logging.exception("send part error")
-        if sent and i == 0 and not is_cnc and not burst_mode and len(cleaned) > 12 and random.random() < TYPO_EDIT_CHANCE:
-            typo_text = _make_typo(cleaned)
-            if typo_text != cleaned:
-                async def _typo_edit(bot=bot, chat_id=chat_id, msg_id=sent.message_id,
-                                     orig=cleaned, typo=typo_text):
-                    try:
-                        await asyncio.sleep(random.uniform(2.0, 5.0))
-                        await bot.edit_message_text(chat_id=chat_id, message_id=msg_id, text=orig)
-                    except Exception:
-                        pass
-                asyncio.create_task(_typo_edit())
+        chunks = _chunk_text(cleaned, 4000) if is_cnc else [cleaned]
+        for ci, chunk in enumerate(chunks):
+            base = 0.25 if len(chunk) < 20 else 0.5
+            await _typing_pause(bot, chat_id, len(chunk), base=base, is_cnc=is_cnc)
+            sent = None
+            try:
+                sent = await bot.send_message(
+                    chat_id=chat_id,
+                    text=chunk,
+                    reply_to_message_id=reply_to_id if (i == 0 and ci == 0) else None,
+                )
+            except Exception:
+                logging.exception("send part error")
+            if (sent and i == 0 and ci == 0 and not is_cnc and not burst_mode
+                    and len(chunk) > 12 and random.random() < TYPO_EDIT_CHANCE):
+                typo_text = _make_typo(chunk)
+                if typo_text != chunk:
+                    async def _typo_edit(bot=bot, chat_id=chat_id, msg_id=sent.message_id,
+                                         orig=chunk, typo=typo_text):
+                        try:
+                            await asyncio.sleep(random.uniform(2.0, 5.0))
+                            await bot.edit_message_text(chat_id=chat_id, message_id=msg_id, text=orig)
+                        except Exception:
+                            pass
+                    asyncio.create_task(_typo_edit())
         if i < len(parts) - 1:
             await asyncio.sleep(random.uniform(BURST_DELAY_MIN, BURST_DELAY_MAX))
 
@@ -1591,20 +1689,21 @@ async def _respond(context, chat_id, pending, flags, is_inger, is_group, from_bu
         is_friend=flags.get("friend", False),
         chat_id=chat_id,
     )
-    prompt += LAUGH_ADDON
-    if is_inger:
+    if not cnc:
+        prompt += LAUGH_ADDON
+    if is_inger and not cnc:
         gap = _time_gap_hint(chat_id)
         if gap:
             prompt += gap
     if from_busy and not cnc:
         prompt += BUSY_RETURN_WITH_PENDING_ADDON
 
-    if facts.get(chat_id):
+    if facts.get(chat_id) and not cnc:
         prompt += "\nФакты об Ингере, которые ты помнишь:\n" + "\n".join(f"- {f}" for f in facts[chat_id][-10:])
 
     user_block = _build_pending_block(pending, is_group)
 
-    if is_inger and slept_msgs.get(chat_id):
+    if is_inger and slept_msgs.get(chat_id) and not cnc:
         lines = "\n".join(f"- {t}" for t in slept_msgs[chat_id])
         user_block = f"[Пока ты спал, Ингер писал]:\n{lines}\n\n[Сейчас Ингер написал]:\n{user_block}"
         prompt += "\nПока ты спал, Ингер писал тебе. Ответь с учётом, можешь упомянуть, что спал/только проснулся."
@@ -1616,9 +1715,9 @@ async def _respond(context, chat_id, pending, flags, is_inger, is_group, from_bu
     has_audio_text = any(m.get("audio_text") for m in media_items)
     has_images_now = any(m.get("images") for m in media_items)
 
-    if has_images_now:
+    if has_images_now and not cnc:
         prompt += MEDIA_DIRECT_ADDON
-    if has_audio_text:
+    if has_audio_text and not cnc:
         prompt += AUDIO_TRANSCRIPT_ADDON
         transcripts = [m["audio_text"] for m in media_items if m.get("audio_text")]
         if transcripts:
@@ -1649,6 +1748,12 @@ async def _respond(context, chat_id, pending, flags, is_inger, is_group, from_bu
     del hist[:-MAX_HISTORY]
 
     clean_hist = [{k: v for k, v in m.items() if k in ("role", "content")} for m in hist[:-1]]
+    max_hist_chars = 14000 if cnc else 8000
+    total_chars = sum(len(m["content"]) if isinstance(m["content"], str) else 200 for m in clean_hist)
+    while clean_hist and total_chars > max_hist_chars:
+        removed = clean_hist.pop(0)
+        total_chars -= len(removed["content"]) if isinstance(removed["content"], str) else 200
+
     messages = [{"role": "system", "content": prompt}] + clean_hist + [{"role": "user", "content": current_content}]
 
     skip_arrival = cnc or dirty or from_busy
@@ -1656,7 +1761,7 @@ async def _respond(context, chat_id, pending, flags, is_inger, is_group, from_bu
     allow_caps = flags.get("breakdown", False)
 
     if cnc:
-        max_tok = 850
+        max_tok = 1800
     elif has_images_now:
         max_tok = 1100
     elif has_audio_text:
@@ -1666,26 +1771,27 @@ async def _respond(context, chat_id, pending, flags, is_inger, is_group, from_bu
     elif burst_mode:
         max_tok = 320
     else:
-        max_tok = 130
+        max_tok = 240
 
     answer = await ask_ai_clean(
         messages,
         max_tokens=max_tok,
-        temperature=1.0 if cnc else 0.95,
+        temperature=1.0 if cnc else (0.9 if is_stranger else 0.85),
         skip_arrival=skip_arrival,
-        preserve_newlines=False,
+        preserve_newlines=cnc,
         is_inger=is_inger,
         keep_burst=burst_mode,
         presence_penalty=0.8 if cnc else 0.6,
         frequency_penalty=0.6 if cnc else 0.4,
-        max_words=None if (cnc or has_media_now or has_audio_text or flags.get("breakdown")) else 18,
+        max_words=None if (cnc or has_media_now or has_audio_text or flags.get("breakdown")) else 22,
         is_drunk=is_drunk_now,
         allow_all_caps=allow_caps,
+        cnc=cnc,
     )
     if not answer:
         answer = random.choice(FALLBACK_INGER if is_inger else FALLBACK_STRANGER)
 
-    if flags.get("rofl"):
+    if flags.get("rofl") and not cnc:
         if not any(e in answer for e in ROFL_EMOJIS) and random.random() < 0.85:
             answer = answer.rstrip() + " " + random.choice(ROFL_EMOJIS)
 
@@ -1722,7 +1828,7 @@ async def _respond(context, chat_id, pending, flags, is_inger, is_group, from_bu
         burst_mode=burst_mode,
         is_drunk=is_drunk_now,
         allow_all_caps=allow_caps,
-        max_words=18,
+        max_words=22,
         can_sticker=is_inger and not is_group and not cnc and not flags.get("breakdown") and not flags.get("drunk"),
     )
 
@@ -1920,10 +2026,14 @@ async def _initiative_followup_1(app, chat_id):
         await _do_initiative_followup_1(app, chat_id)
     except Exception:
         logging.exception("initiative followup 1 error")
+        initiative_followup_stage[chat_id] = 0
 
 
 async def _do_initiative_followup_1(app, chat_id):
     if is_chat_sleeping(chat_id) or is_quiet_hours() or initiative_followup_stage.get(chat_id) != 1:
+        initiative_followup_stage[chat_id] = 0
+        return
+    if active_state.get(chat_id) == "cnc":
         initiative_followup_stage[chat_id] = 0
         return
     if last_user_time.get(chat_id, 0) > initiative_last_sent.get(chat_id, 0):
@@ -1940,6 +2050,8 @@ async def _do_initiative_followup_1(app, chat_id):
         initiative_followup_stage[chat_id] = 2
         _cancel_task(initiative_followup_tasks, chat_id)
         initiative_followup_tasks[chat_id] = asyncio.create_task(_initiative_followup_2(app, chat_id))
+    else:
+        initiative_followup_stage[chat_id] = 0
 
 
 async def _initiative_followup_2(app, chat_id):
@@ -1952,10 +2064,14 @@ async def _initiative_followup_2(app, chat_id):
         await _do_initiative_followup_2(app, chat_id)
     except Exception:
         logging.exception("initiative followup 2 error")
+        initiative_followup_stage[chat_id] = 0
 
 
 async def _do_initiative_followup_2(app, chat_id):
     if is_chat_sleeping(chat_id) or is_quiet_hours() or initiative_followup_stage.get(chat_id) != 2:
+        initiative_followup_stage[chat_id] = 0
+        return
+    if active_state.get(chat_id) == "cnc":
         initiative_followup_stage[chat_id] = 0
         return
     if last_user_time.get(chat_id, 0) > initiative_last_sent.get(chat_id, 0):
@@ -1969,11 +2085,13 @@ async def _do_initiative_followup_2(app, chat_id):
         await app.bot.send_message(chat_id=chat_id, text=answer)
         history[chat_id].append({"role": "assistant", "content": answer, "_ts": time.time()})
         save_history()
-        initiative_followup_stage[chat_id] = 0
+    initiative_followup_stage[chat_id] = 0
 
 
 async def maybe_send_ping(app):
     if is_sleeping_now() or is_quiet_hours():
+        return
+    if any(active_state.get(cid) == "cnc" for cid in known_chats):
         return
     if not known_chats or random.random() > PING_CHANCE:
         return
@@ -2058,6 +2176,9 @@ async def handle_notify(request):
     if chat_id is None:
         return web.json_response({"ok": False, "error": "inger chat not found"}, status=500)
 
+    if active_state.get(chat_id) == "cnc":
+        return web.json_response({"ok": True, "skipped": "cnc"})
+
     prompt = full_prompt(chat_id=chat_id) + NOTIFY_ADDON + f"\nПриложение: «{app_name}»."
 
     hist = history.get(chat_id, [])
@@ -2102,12 +2223,16 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     sender = update.effective_user
     sender_username = (sender.username or "").lower() if sender else ""
     is_inger = is_inger_username(sender_username)
+    if is_inger and sender and sender.id:
+        inger_ids.add(sender.id)
     history[chat_id].clear()
     active_state[chat_id] = None
     state_remaining[chat_id] = 0
+    after_effect.pop(chat_id, None)
     ignored_users[chat_id].clear()
     ignored_streak[chat_id] = 0
     pending_msgs[chat_id] = []
+    slept_msgs[chat_id].clear()
     for d in (debounce_tasks, busy_tasks, reminder_tasks, initiative_followup_tasks):
         _cancel_task(d, chat_id)
     initiative_followup_stage[chat_id] = 0
@@ -2134,12 +2259,16 @@ async def reset(update: Update, context: ContextTypes.DEFAULT_TYPE):
     sender = update.effective_user
     sender_username = (sender.username or "").lower() if sender else ""
     is_inger = is_inger_username(sender_username)
+    if is_inger and sender and sender.id:
+        inger_ids.add(sender.id)
     history[chat_id].clear()
     active_state[chat_id] = None
     state_remaining[chat_id] = 0
+    after_effect.pop(chat_id, None)
     ignored_users[chat_id].clear()
     ignored_streak[chat_id] = 0
     pending_msgs[chat_id] = []
+    slept_msgs[chat_id].clear()
     for d in (debounce_tasks, busy_tasks, reminder_tasks, initiative_followup_tasks):
         _cancel_task(d, chat_id)
     initiative_followup_stage[chat_id] = 0
@@ -2291,6 +2420,7 @@ async def force_ban(update: Update, context: ContextTypes.DEFAULT_TYPE):
     hate_remaining[uid] = 0
     if friend_info["user_id"] == uid:
         friend_info["user_id"] = None
+        friend_info["locked"] = False
     await update.message.reply_text("Всё, он в бане.")
 
 
@@ -2433,6 +2563,8 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
             sender_name += f" (@{sender.username})"
 
     is_inger = is_inger_username(sender_username)
+    if is_inger and sender_id:
+        inger_ids.add(sender_id)
     is_stranger = not is_inger
 
     user_text = (update.message.text or update.message.caption or "").strip()
@@ -2470,12 +2602,20 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if len(user_text) > MAX_USER_MESSAGE_LEN:
         user_text = user_text[:MAX_USER_MESSAGE_LEN]
 
-    cnc_trigger = is_inger and (is_dirty_request(user_text) or "давай поролим" in user_text.lower())
-    if busy_active.get(chat_id) and cnc_trigger:
+    cnc_trigger = is_inger and is_private and is_cnc_trigger(user_text)
+    in_cnc_now = (active_state.get(chat_id) == "cnc")
+
+    if cnc_trigger or in_cnc_now:
         _cancel_task(busy_tasks, chat_id)
         busy_active[chat_id] = None
+        _cancel_task(reminder_tasks, chat_id)
+        _cancel_task(initiative_followup_tasks, chat_id)
+        initiative_followup_stage[chat_id] = 0
+        awaiting_user[chat_id] = False
+        ignored_users[chat_id].clear()
+        ignored_streak[chat_id] = 0
 
-    if is_chat_sleeping(chat_id):
+    if is_chat_sleeping(chat_id) and not cnc_trigger:
         if is_inger and user_text:
             slept_msgs[chat_id].append(user_text)
             slept_msgs[chat_id] = slept_msgs[chat_id][-15:]
@@ -2517,14 +2657,6 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
         del hist[:-MAX_HISTORY]
         save_history()
         return
-
-    if is_inger and is_dirty_request(user_text):
-        active_state[chat_id] = "cnc"
-        state_remaining[chat_id] = random.randint(CNC_STATE_LEN_MIN, CNC_STATE_LEN_MAX)
-
-    if is_inger and "давай поролим" in user_text.lower():
-        active_state[chat_id] = "cnc"
-        state_remaining[chat_id] = random.randint(CNC_STATE_LEN_MIN, CNC_STATE_LEN_MAX)
 
     if is_inger and is_private:
         handled, reply_text = try_pardon(user_text)
@@ -2608,12 +2740,13 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
         save_history()
         return
 
+    if is_inger and is_private and is_cnc_trigger(user_text):
+        active_state[chat_id] = "cnc"
+        state_remaining[chat_id] = random.randint(CNC_STATE_LEN_MIN, CNC_STATE_LEN_MAX)
+
     if is_inger:
         text_low = user_text.lower()
-        if "давай поролим" in text_low:
-            active_state[chat_id] = "cnc"
-            state_remaining[chat_id] = random.randint(CNC_STATE_LEN_MIN, CNC_STATE_LEN_MAX)
-        elif active_state[chat_id] is None:
+        if active_state[chat_id] is None and is_private:
             if any(w in text_low for w in ("выпь", "буха", "накида", "алкогол", "водк", "пиво", "наливай", "давай выпьем")):
                 if random.random() < 0.7:
                     active_state[chat_id] = "drunk"
@@ -2627,7 +2760,7 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     active_state[chat_id] = "rofl"
                     state_remaining[chat_id] = random.randint(ROFL_STATE_LEN_MIN, ROFL_STATE_LEN_MAX)
 
-    dirty_request_now = is_inger and is_dirty_request(user_text)
+    dirty_request_now = cnc_trigger
     trigger_flip = False
 
     if is_stranger:
@@ -2670,6 +2803,7 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 f"\n\nИнгер сделал тебе РП-действие: «{rp_cmd}». Ответь коротко, в своём стиле - грубовато, но без агрессии. Только русские слова, мужской род.")
             if trigger_cnc:
                 prompt += CNC_ADDON
+                prompt += "\n\nФОРМАТ: большой пост 180–300 слов, 3–5 абзацев, можно * и -, переносы строк."
             elif trigger_breakdown:
                 prompt += BREAKDOWN_ADDON
             elif trigger_rofl:
@@ -2685,14 +2819,19 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
         else:
             prompt = DEFAULT_SYSTEM_PROMPT + f"\n\nПосторонний сделал РП: «{rp_cmd}». Ответь грубо и презрительно. Только русские слова."
         answer = await ask_ai_clean([{"role": "system", "content": prompt}],
-                                    max_tokens=600 if trigger_cnc else 300,
+                                    max_tokens=1600 if trigger_cnc else 300,
                                     temperature=1.0 if trigger_cnc else 0.95,
                                     skip_arrival=trigger_cnc or dirty_request_now,
-                                    preserve_newlines=False, is_inger=not is_stranger,
+                                    preserve_newlines=trigger_cnc,
+                                    is_inger=not is_stranger,
                                     presence_penalty=0.8 if trigger_cnc else 0.6,
-                                    frequency_penalty=0.6 if trigger_cnc else 0.4)
+                                    frequency_penalty=0.6 if trigger_cnc else 0.4,
+                                    cnc=trigger_cnc)
         if answer:
-            await update.message.reply_text(answer)
+            if trigger_cnc:
+                await _send_answer_parts(context.bot, chat_id, answer, is_cnc=True, skip_arrival=True)
+            else:
+                await update.message.reply_text(answer)
         if hate_mode and sender_id is not None:
             register_hate_reply(sender_id, sender_username)
         return
@@ -2736,7 +2875,8 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 ignored_users[chat_id].add(sender_id)
                 ignored_streak[chat_id] += 1
             return
-    elif is_inger and not is_group and not trigger_cnc and not dirty_request_now and not has_media:
+    elif (is_inger and not is_group and not trigger_cnc and not dirty_request_now
+          and not has_media and active_state.get(chat_id) != "cnc"):
         if random.random() < IGNORE_CHANCE_INGER:
             if sender_id is not None:
                 ignored_users[chat_id].add(sender_id)
@@ -2746,7 +2886,8 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     media_data = None
     if has_media:
-        if is_inger and random.random() < 0.35:
+        if (is_inger and not trigger_cnc and active_state.get(chat_id) != "cnc"
+                and random.random() < 0.08):
             try:
                 await context.bot.send_message(chat_id=chat_id, text=random.choice(["щас гляну", "сек гляну", "погодь гляну"]))
             except Exception:
